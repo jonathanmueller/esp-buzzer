@@ -43,7 +43,7 @@ void led_setup() {
 
     fill_solid(leds, NUM_LEDS, 0);
 
-    xTaskCreate(&led_task, "led_loop", 2000, NULL, TASK_PRIO_LED, NULL);
+    xTaskCreate(&led_task, "led_loop", 4096, NULL, TASK_PRIO_LED, NULL);
 }
 
 void fadeTo(CRGB &rgb, const CRGB &other, uint8_t delta) {
@@ -98,7 +98,8 @@ void led_task(void *param) {
                     {
                         get_current_mode()->display();
 
-                        uint8_t leds_to_shutoff = ((float)time_since_state_change / SHUTDOWN_ANIMATION_DURATION) * NUM_LEDS;
+                        // The state lasts longer than the animation, so limit this to NUM_LEDS
+                        uint8_t leds_to_shutoff = min(1.0f, (float)time_since_state_change / SHUTDOWN_ANIMATION_DURATION) * NUM_LEDS;
                         fill_solid(&leds[(NUM_LEDS - leds_to_shutoff) / 2], leds_to_shutoff, 0);
                     }
                     break;
@@ -117,7 +118,7 @@ void led_task(void *param) {
         }
 
         FastLED.show();
-        vTaskDelay(10 / portTICK_RATE_MS);
+        vTaskDelay(10 / portTICK_PERIOD_MS);
     }
 
     vTaskDelete(NULL);

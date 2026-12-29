@@ -118,7 +118,8 @@ typedef struct {
 /* ESPNOW sending or receiving callback function is called in WiFi task.
  * Users should not do lengthy operations from this task. Instead, post
  * necessary data to a queue and handle it from a lower priority task. */
-static void espnow_send_cb(const uint8_t *mac_addr, esp_now_send_status_t status) {
+static void espnow_send_cb(const esp_now_send_info_t *tx_info, esp_now_send_status_t status) {
+    const uint8_t *mac_addr = tx_info != NULL ? tx_info->des_addr : NULL;
     espnow_event_t evt;
     espnow_event_send_cb_t *send_cb = &evt.info.send_cb;
 
@@ -135,13 +136,10 @@ static void espnow_send_cb(const uint8_t *mac_addr, esp_now_send_status_t status
     }
 }
 
-// static void espnow_recv_cb(const esp_now_recv_info_t * esp_now_info, const uint8_t *data, int len)
-static void espnow_recv_cb(const uint8_t *src_addr, const uint8_t *data, int len) {
-    // const uint8_t *src_addr = esp_now_info->src_addr;
+static void espnow_recv_cb(const esp_now_recv_info_t *esp_now_info, const uint8_t *data, int len) {
     espnow_event_t evt;
     espnow_event_recv_cb_t *recv_cb = &evt.info.recv_cb;
-    const uint8_t *mac_addr         = src_addr;
-    // uint8_t * des_addr = recv_info->des_addr;
+    const uint8_t *mac_addr         = esp_now_info != NULL ? esp_now_info->src_addr : NULL;
 
     if (mac_addr == NULL || data == NULL || len <= 0) {
         log_e("Receive cb arg error");
@@ -475,7 +473,7 @@ static void comm_task(void *pvParameter) {
     comm_task_started = true;
 
     while (true) {
-        newQueueEntry      = xQueueReceive(s_comm_queue, &evt, 500 / portTICK_RATE_MS);
+        newQueueEntry      = xQueueReceive(s_comm_queue, &evt, 500 / portTICK_PERIOD_MS);
         unsigned long time = millis();
         if (newQueueEntry == pdTRUE) {
             switch (evt.id) {
@@ -691,7 +689,7 @@ static esp_err_t espnow_init(void) {
     ESP_ERROR_CHECK(esp_now_add_peer(peer));
     free(peer);
 
-    xTaskCreate(&comm_task, "comm_task", 2400, NULL, TASK_PRIO_COMM, NULL);
+    xTaskCreate(&comm_task, "comm_task", 4096, NULL, TASK_PRIO_COMM, NULL);
 
     return ESP_OK;
 }

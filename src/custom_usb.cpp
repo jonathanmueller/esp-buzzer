@@ -21,11 +21,6 @@ USBCDC usb_cdc;
 USBVendor Vendor;
 USBHIDKeyboard Keyboard;
 
-/* Hack to get to private member itf */
-struct _USBVendor : public Stream {
-    uint8_t itf;
-};
-
 // CDC Control Requests
 #define REQUEST_SET_LINE_CODING        0x20
 #define REQUEST_GET_LINE_CODING        0x21
@@ -122,8 +117,7 @@ static void vendorDataCallback(void *arg, esp_event_base_t event_base, int32_t e
         Vendor.write(Vendor.read());
     }
 
-    // Workaround, because Vendor.flush() is not implemented
-    tud_vendor_n_write_flush(((_USBVendor *)&Vendor)->itf);
+    Vendor.flush();
 }
 
 enum USB_REQUEST_VENDOR_DEVICE : uint8_t {

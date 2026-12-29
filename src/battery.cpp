@@ -1,4 +1,7 @@
 #include <Arduino.h>
+#include "soc/soc_caps.h"
+#include "driver/gpio.h"
+#include "esp_sleep.h"
 
 #define FASTLED_INTERNAL
 #include <FastLED.h>
@@ -87,14 +90,15 @@ void battery_loop() {
 
 void shutdown(bool allowWakeupWithBuzzer) {
 #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
-    esp_deep_sleep_enable_gpio_wakeup(
+    esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(
         (allowWakeupWithBuzzer ? (1 << BUZZER_BUTTON_PIN) : 0) | (esp_sleep_is_valid_wakeup_gpio((gpio_num_t)BACK_BUTTON_PIN) ? (1 << BACK_BUTTON_PIN) : 0),
         ESP_GPIO_WAKEUP_GPIO_LOW);
 
     set_state(STATE_SHUTDOWN);
     delay(SHUTDOWN_ANIMATION_DURATION);
+    // FastLED.show() is not thread-safe, so let the LED task draw the dark frame
     FastLED.setBrightness(0);
-    FastLED.show();
+    delay(50);
 
     // Disable MOSFET
     digitalWrite(LED_ENABLE_PIN, HIGH);

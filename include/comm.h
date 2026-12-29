@@ -6,7 +6,6 @@
 #include "esp_now.h"
 #include "led.h"
 #include "_config.h"
-#include "esp_gatt_defs.h"
 
 #undef CONFIG_ESPNOW_ENCRYPT
 
@@ -107,11 +106,12 @@ typedef struct {
     payload_node_info_t node_info;   // The peer's last known node info (i.e. state)
 } __attribute__((packed)) peer_data_t;
 
-#define ESP_NOTIFY_MTU 514
+#define BLE_ATT_MTU        517 // 3 bytes header + 514 bytes payload
+#define BLE_ATT_VALUE_MAX  512 // Maximum length of an attribute value (Bluetooth spec)
 #ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #endif
-#define PEER_DATA_TABLE_ENTRIES (MIN(ESP_NOW_MAX_TOTAL_PEER_NUM, (MIN(ESP_NOTIFY_MTU, ESP_GATT_MAX_ATTR_LEN) / sizeof(peer_data_t))))
+#define PEER_DATA_TABLE_ENTRIES (MIN(ESP_NOW_MAX_TOTAL_PEER_NUM, (BLE_ATT_VALUE_MAX / sizeof(peer_data_t))))
 extern peer_data_t peer_data_table[PEER_DATA_TABLE_ENTRIES];
 extern mac_addr_t my_mac_addr;
 

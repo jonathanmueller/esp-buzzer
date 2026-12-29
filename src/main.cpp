@@ -35,7 +35,11 @@ void check_safe_mode() {
 }
 
 void setup(void) {
-    Serial.begin(9600);
+    Serial.begin(115200);
+#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+    // Send the log to the USB port
+    Serial.setDebugOutput(true);
+#endif
 
     usb_setup();
 

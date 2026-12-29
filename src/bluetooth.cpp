@@ -3,10 +3,7 @@
 #include "battery.h"
 #include "comm.h"
 #include "esp32-hal-log.h"
-#include <BLEDevice.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
-#include <BLE2904.h>
+#include <BLE.h>
 
 #define FASTLED_INTERNAL
 #include <FastLED.h>
@@ -20,70 +17,60 @@
 #define UUID_SERVICE_BATTERY             "180f"
 #define UUID_CHARACTERISTIC_BATTERY      "2a19"
 
-BLEServer *btServer;
-BLEService *pService;
-BLEAdvertising *pAdvertising;
+// Format "opaque structure" of the presentation format descriptor (0x2904), not defined by the BLE library
+#define FORMAT_OPAQUE 27
 
-BLECharacteristic *characteristicVersion;
-BLECharacteristic *characteristicExecCommand;
-BLECharacteristic *characteristicPeerList;
-BLECharacteristic *characteristicBattery;
+BLECharacteristic characteristicPeerList;
 
 void bluetooth_notify_peer_list_changed() {
-    if (characteristicPeerList != nullptr) {
-        characteristicPeerList->notify();
+    if (characteristicPeerList) {
+        characteristicPeerList.notify();
     }
 }
 
 static uint8_t connected_clients = 0;
 
-class BTServerCallbacks : public BLEServerCallbacks {
-  public:
-    void onConnect(BLEServer *pServer) {
-        connected_clients++;
-        BLEDevice::startAdvertising();
-    };
+static void onConnect(BLEServer &server, const BLEConnInfo &conn) {
+    connected_clients++;
+    BLE.startAdvertising();
+}
 
-    void onDisconnect(BLEServer *pServer) {
-        if (connected_clients > 0) {
-            connected_clients--;
-        }
+static void onDisconnect(BLEServer &server, const BLEConnInfo &conn, uint8_t reason) {
+    if (connected_clients > 0) {
+        connected_clients--;
     }
-};
+}
 
-class BTExecCommandCallbacks : public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *pCharacteristic, esp_ble_gatts_cb_param_t *param) {
-        log_d("Received command via bluetooth (%d bytes)...", param->write.len);
+static void onExecCommand(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
+    struct {
+        uint8_t dst_mac_addr[6];
+        payload_command_t command;
+    } __attribute__((packed)) value = {};
 
-        if (param->write.len > 6) {
-            struct {
-                uint8_t dst_mac_addr[6];
-                payload_command_t command;
-            } __attribute__((packed)) *value = (decltype(value))param->write.value;
+    size_t len          = 0;
+    const uint8_t *data = characteristic.getValue(&len);
+    log_d("Received command via bluetooth (%u bytes)...", len);
 
-            executeCommand(value->dst_mac_addr, &value->command, param->write.len - sizeof(value->dst_mac_addr));
-        }
+    if (data != nullptr && len > sizeof(value.dst_mac_addr) && len <= sizeof(value)) {
+        memcpy(&value, data, len);
+        executeCommand(value.dst_mac_addr, &value.command, len - sizeof(value.dst_mac_addr));
     }
-};
-class BTPeerListCallbacks : public BLECharacteristicCallbacks {
-    void onRead(BLECharacteristic *pCharacteristic, esp_ble_gatts_cb_param_t *param) {
-        update_my_info();
-        pCharacteristic->setValue((uint8_t *)peer_data_table, sizeof(peer_data_table));
-    }
-};
+}
+
+static void onReadPeerList(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
+    update_my_info();
+    characteristic.setValue((const uint8_t *)peer_data_table, sizeof(peer_data_table));
+}
 
 static const uint8_t _VERSION_CODE = VERSION_CODE;
 
-inline BLEDescriptor *userDescription(const std::string &description) {
-    BLEDescriptor *d = new BLEDescriptor(BLEUUID((uint16_t)0x2901));
-    d->setValue(description);
-    return d;
-}
+static void describe(BLECharacteristic &characteristic, const char *description, uint8_t format) {
+    characteristic.setDescription(description);
 
-inline BLEDescriptor *formatDescriptor(uint8_t format) {
-    BLE2904 *d = new BLE2904();
-    d->setFormat(format);
-    return d;
+    // Format, exponent, unit (0x2700 = unitless), namespace (1 = Bluetooth SIG), description
+    const uint8_t presentation[] = { format, 0, 0x00, 0x27, 1, 0, 0 };
+    characteristic.createDescriptor(BLEUUID((uint16_t)0x2904), BLEPermission::ReadOpen, sizeof(presentation))
+        .setValue(presentation, sizeof(presentation));
 }
 
 void bluetooth_init() {
@@ -91,75 +78,76 @@ void bluetooth_init() {
 
 unsigned long bluetooth_last_connected = 0;
 
-BTServerCallbacks btServerCallbacks;
-BTPeerListCallbacks btPeerListCallbacks;
-BTExecCommandCallbacks btExecCommandCallbacks;
-
 void bluetooth_start() {
-    if (BLEDevice::getInitialized()) {
+    if (BLE.isInitialized()) {
         return;
     }
 
     log_d("Starting bluetooth...");
 
-    BLEDevice::init("Buzzer Controller");
+    BTStatus status = BLE.begin("Buzzer Controller");
+    if (!status) {
+        log_e("Could not start bluetooth: %s", status.toString());
+        return;
+    }
+    // The peer list does not fit into one notification with the default MTU
+    BLE.setMTU(BLE_ATT_MTU);
 
-    btServer = BLEDevice::createServer();
-    btServer->setCallbacks(&btServerCallbacks);
+    connected_clients = 0;
+    BLEServer server  = BLE.createServer();
+    server.onConnect(onConnect);
+    server.onDisconnect(onDisconnect);
 
-    pService = btServer->createService(UUID_SERVICE);
+    BLEService service = server.createService(BLEUUID(UUID_SERVICE));
 
-    characteristicVersion = pService->createCharacteristic(UUID_CHARACTERISTIC_VERSION, BLECharacteristic::PROPERTY_READ);
-    characteristicVersion->addDescriptor(userDescription("Communication Version"));
-    characteristicVersion->addDescriptor(formatDescriptor(BLE2904::FORMAT_UINT8));
-    characteristicVersion->setValue((uint8_t *)&_VERSION_CODE, 1);
+    BLECharacteristic version = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_VERSION), BLEProperty::Read, BLEPermission::ReadOpen);
+    describe(version, "Communication Version", BLEDescriptor::FORMAT_UINT8);
+    version.setValue(&_VERSION_CODE, 1);
 
-    characteristicExecCommand = pService->createCharacteristic(UUID_CHARACTERISTIC_EXEC_COMMAND, BLECharacteristic::PROPERTY_WRITE);
-    characteristicExecCommand->addDescriptor(userDescription("Execute Command"));
-    characteristicExecCommand->addDescriptor(formatDescriptor(BLE2904::FORMAT_OPAQUE));
-    characteristicExecCommand->setCallbacks(&btExecCommandCallbacks);
+    BLECharacteristic execCommand = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_EXEC_COMMAND), BLEProperty::Write, BLEPermission::WriteOpen);
+    describe(execCommand, "Execute Command", FORMAT_OPAQUE);
+    execCommand.onWrite(onExecCommand);
 
-    characteristicPeerList = pService->createCharacteristic(UUID_CHARACTERISTIC_PEER_LIST, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-    characteristicPeerList->addDescriptor(userDescription("Peer List"));
-    characteristicPeerList->addDescriptor(formatDescriptor(BLE2904::FORMAT_OPAQUE));
-    characteristicPeerList->setCallbacks(&btPeerListCallbacks);
+    BLECharacteristic peerList = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_PEER_LIST), BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
+    describe(peerList, "Peer List", FORMAT_OPAQUE);
+    peerList.onRead(onReadPeerList);
 
-    pService->start();
+    BLEService batteryService = server.createService(BLEUUID(UUID_SERVICE_BATTERY));
+    BLECharacteristic battery = batteryService.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_BATTERY), BLEProperty::Read, BLEPermission::ReadOpen);
+    describe(battery, "Battery Level", BLEDescriptor::FORMAT_UINT8);
+    battery.setValue(&battery_percent_rounded, 1);
 
-    BLEService *batService = btServer->createService(UUID_SERVICE_BATTERY);
-    characteristicBattery  = batService->createCharacteristic(UUID_CHARACTERISTIC_BATTERY, BLECharacteristic::PROPERTY_READ);
-    characteristicBattery->addDescriptor(userDescription("Battery Level"));
-    characteristicBattery->addDescriptor(formatDescriptor(BLE2904::FORMAT_UINT8));
-    characteristicBattery->setValue((uint8_t *)&battery_percent_rounded, 1);
-    batService->start();
+    status = server.start();
+    if (!status) {
+        log_e("Could not start GATT server: %s", status.toString());
+        BLE.end();
+        return;
+    }
+    characteristicPeerList = peerList;
 
-    pAdvertising = BLEDevice::getAdvertising();
-    pAdvertising->addServiceUUID(UUID_SERVICE);
-    pAdvertising->setScanResponse(true);
-    pAdvertising->setMinPreferred(0x06); // functions that help with iPhone connections issue
-    pAdvertising->setMinPreferred(0x12);
+    BLEAdvertising advertising = BLE.getAdvertising();
+    advertising.addServiceUUID(BLEUUID(UUID_SERVICE));
+    advertising.setScanResponse(true);
+    advertising.setMinPreferred(0x06); // functions that help with iPhone connections issue
+    advertising.setMinPreferred(0x12);
 
-    BLEDevice::startAdvertising();
+    status = BLE.startAdvertising();
+    if (!status) {
+        log_e("Could not start advertising: %s", status.toString());
+    }
     bluetooth_last_connected = millis();
 }
 
 void bluetooth_stop() {
-    if (!BLEDevice::getInitialized()) {
+    if (!BLE.isInitialized()) {
         return;
     }
 
     log_d("Stopping bluetooth...");
-    BLEDevice::stopAdvertising();
-    BLEDevice::deinit();
+    characteristicPeerList = BLECharacteristic();
+    BLE.stopAdvertising();
+    BLE.end();
     connected_clients = 0;
-
-    characteristicPeerList    = nullptr;
-    characteristicExecCommand = nullptr;
-    characteristicVersion     = nullptr;
-    characteristicBattery     = nullptr;
-    pAdvertising              = nullptr;
-    pService                  = nullptr;
-    btServer                  = nullptr;
 }
 
 bool bluetooth_connected() {
@@ -182,7 +170,7 @@ void bluetooth_loop() {
     }
 
     if ((time > bluetooth_last_connected) && (time - bluetooth_last_connected) > BLUETOOTH_AUTO_DISABLE_TIME) {
-        if (BLEDevice::getInitialized()) {
+        if (BLE.isInitialized()) {
             log_d("Disabling bluetooth due to no connection.");
             bluetooth_stop();
         }

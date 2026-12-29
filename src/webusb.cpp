@@ -61,15 +61,8 @@ char const *string_desc_arr[] = {
     "BuzzerController Keyboard"   // 6: Keyboard Interface
 };
 
-/* A combination of interfaces must have a unique product id, since PC will save device driver after the first plug.
- * Same VID/PID with different interface e.g MSC (first), then CDC (later) will possibly cause system error on PC.
- *
- * Auto ProductID layout's Bitmap:
- *   [MSB]       MIDI | HID | MSC | CDC          [LSB]
- */
-#define _PID_MAP(itf, n) ((CFG_TUD_##itf) << (n))
-#define MY_USB_PID       (0x4000 | _PID_MAP(CDC, 0) | _PID_MAP(MSC, 1) | _PID_MAP(HID, 2) | \
-                    _PID_MAP(MIDI, 3) | _PID_MAP(VENDOR, 4))
+// Windows remembers the driver per product id, so keep this constant
+#define MY_USB_PID 0x401F
 
 //--------------------------------------------------------------------+
 // Device Descriptors
@@ -381,7 +374,7 @@ static tinyusb_desc_webusb_url_t tinyusb_url_descriptor = {
     .bLength         = 3,
     .bDescriptorType = 3,   // WEBUSB URL type
     .bScheme         = 255, // URL Scheme Prefix: 0: "http://", 1: "https://", 255: ""
-    { .url = "" }
+    .url             = ""
 };
 
 extern "C" bool tinyusb_vendor_control_request_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request);
