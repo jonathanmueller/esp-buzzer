@@ -2,6 +2,7 @@
 #include "nvm.h"
 #include "led.h"
 #include "custom_usb.h"
+#include "battery.h"
 
 static CEveryNMillis buzzStateUpdate(ACCOUNCEMENT_INTERVAL_WHILE_ACTIVE);
 
@@ -16,43 +17,126 @@ void ModeDefault::setup() {
     this->buzzer_disabled_until = 0;
 }
 
-void ModeDefault::onReceiveState(peer_data_t *previous_state, payload_node_info_t *received_state) {
-    node_state_default_t peer_previous_state = previous_state->node_info.current_mode_state.node_state_default;
+/* Other modes use the same values for different states */
+static node_state_default_t get_default_state(const payload_node_info_t *node_info) {
+    return node_info->current_mode == MODE_DEFAULT ? node_info->current_mode_state.node_state_default : MODE_DEFAULT_STATE_IDLE;
+}
 
-    unsigned long time = millis();
-
-    // Handle state data
-    if (this->getState<node_state_default_t>() != MODE_DEFAULT_STATE_BUZZER_ACTIVE &&
-        received_state->current_mode_state.node_state_default == MODE_DEFAULT_STATE_BUZZER_ACTIVE) {
+static bool is_controller_present() {
+    for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
+        const peer_data_t *peer = &peer_data_table[i];
+        if (memcmp(peer->mac_addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) != 0 &&
+            peer->valid_version && peer->node_info.node_type == NODE_TYPE_CONTROLLER) {
+            return true;
+        }
+    }
+    return false;
+}
 
 #ifdef CONFIG_TINYUSB_ENABLED
-        if (peer_previous_state != MODE_DEFAULT_STATE_BUZZER_ACTIVE) {
-            if ((received_state->key_config.modifiers & (1 << 0)) != 0) Keyboard.press(KEY_LEFT_CTRL);
-            if ((received_state->key_config.modifiers & (1 << 1)) != 0) Keyboard.press(KEY_LEFT_ALT);
-            if ((received_state->key_config.modifiers & (1 << 2)) != 0) Keyboard.press(KEY_LEFT_SHIFT);
-            if ((received_state->key_config.modifiers & (1 << 3)) != 0) Keyboard.press(KEY_LEFT_GUI);
-            if ((received_state->key_config.modifiers & (1 << 4)) != 0) Keyboard.press(KEY_RIGHT_CTRL);
-            if ((received_state->key_config.modifiers & (1 << 5)) != 0) Keyboard.press(KEY_RIGHT_ALT);
-            if ((received_state->key_config.modifiers & (1 << 6)) != 0) Keyboard.press(KEY_RIGHT_SHIFT);
-            if ((received_state->key_config.modifiers & (1 << 7)) != 0) Keyboard.press(KEY_RIGHT_GUI);
+static void type_key(const key_config_t *key_config) {
+    if ((key_config->modifiers & (1 << 0)) != 0) Keyboard.press(KEY_LEFT_CTRL);
+    if ((key_config->modifiers & (1 << 1)) != 0) Keyboard.press(KEY_LEFT_ALT);
+    if ((key_config->modifiers & (1 << 2)) != 0) Keyboard.press(KEY_LEFT_SHIFT);
+    if ((key_config->modifiers & (1 << 3)) != 0) Keyboard.press(KEY_LEFT_GUI);
+    if ((key_config->modifiers & (1 << 4)) != 0) Keyboard.press(KEY_RIGHT_CTRL);
+    if ((key_config->modifiers & (1 << 5)) != 0) Keyboard.press(KEY_RIGHT_ALT);
+    if ((key_config->modifiers & (1 << 6)) != 0) Keyboard.press(KEY_RIGHT_SHIFT);
+    if ((key_config->modifiers & (1 << 7)) != 0) Keyboard.press(KEY_RIGHT_GUI);
 
-            Keyboard.pressRaw(received_state->key_config.scan_code);
-            Keyboard.releaseAll();
-        }
-#else
-        (void)peer_previous_state; /* Silence "unused variable" warning */
+    Keyboard.pressRaw(key_config->scan_code);
+    Keyboard.releaseAll();
+}
 #endif
 
-        if (received_state->mode_specific_state.mode_default.buzzer_active_remaining_ms > 0 &&
-            this->buzzer_disabled_until < time + received_state->mode_specific_state.mode_default.buzzer_active_remaining_ms) {
-            reset_shutdown_timer();
-            // time_of_last_keep_alive_communication = time; // This is a notable event -> reset shutdown timer
+static void send_reject(uint8_t *mac_addr, uint32_t remaining_ms) {
+    payload_command_t command             = { .command = COMMAND_REJECT_BUZZ };
+    command.args.reject_buzz.remaining_ms = remaining_ms;
+    executeCommand(mac_addr, &command, sizeof(command));
+}
 
-            if (!nvm_data.game_config.can_buzz_while_other_is_active) {
-                this->buzzer_disabled_until = time + received_state->mode_specific_state.mode_default.buzzer_active_remaining_ms;
-                this->setState(MODE_DEFAULT_STATE_DISABLED);
-                log_d("Received buzz from other node. Disabling for %dms", received_state->mode_specific_state.mode_default.buzzer_active_remaining_ms);
-            }
+bool ModeDefault::isWinner(const uint8_t *mac_addr) {
+    return memcmp(this->winner_mac, mac_addr, ESP_NOW_ETH_ALEN) == 0;
+}
+
+/* Until when other buzzers are lit, 0 if there are none */
+unsigned long ModeDefault::otherBuzzesUntil() {
+    unsigned long time   = millis();
+    unsigned long result = 0;
+    for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
+        const peer_data_t *peer = &peer_data_table[i];
+        if (memcmp(peer->mac_addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) == 0 ||
+            memcmp(peer->mac_addr, my_mac_addr, ESP_NOW_ETH_ALEN) == 0 ||
+            peer->last_seen < this->buzzes_forgotten_at ||
+            !is_buzzing(get_default_state(&peer->node_info))) {
+            continue;
+        }
+        unsigned long until = peer->last_seen + peer->node_info.mode_specific_state.mode_default.buzzer_active_remaining_ms;
+        if (until > time && until > result) { result = until; }
+    }
+    return result;
+}
+
+void ModeDefault::onReceiveState(peer_data_t *previous_state, payload_node_info_t *received_state) {
+    unsigned long time = millis();
+
+    node_state_default_t own_state  = this->getState<node_state_default_t>();
+    node_state_default_t peer_state = get_default_state(received_state);
+    bool is_new_buzz                = is_buzzing(peer_state) && peer_state != get_default_state(&previous_state->node_info);
+    uint32_t remaining              = received_state->mode_specific_state.mode_default.buzzer_active_remaining_ms;
+    bool only_one_may_buzz          = !nvm_data.game_config.can_buzz_while_other_is_active;
+
+    if (peer_state != MODE_DEFAULT_STATE_BUZZER_ACTIVE && this->isWinner(previous_state->mac_addr)) {
+        this->winner_until = 0;
+    }
+
+    if (!is_buzzing(peer_state)) { return; }
+
+    if (has_external_power && only_one_may_buzz && peer_state == MODE_DEFAULT_STATE_BUZZER_ACTIVE) {
+        bool has_winner = this->winner_until > time;
+        bool is_winner  = this->isWinner(previous_state->mac_addr);
+
+        if (!is_winner && this->winner_until > time + BUZZ_CONFLICT_MARGIN) {
+            send_reject(previous_state->mac_addr, this->winner_until - time);
+            /* This ends up in the peer list */
+            received_state->current_mode_state.node_state_default = MODE_DEFAULT_STATE_DISABLED;
+            return;
+        }
+
+        /* Packets can only be late, so the earliest end is the most accurate one */
+        unsigned long until = time + remaining;
+        this->winner_until  = (has_winner && is_winner && !is_new_buzz) ? min(this->winner_until, until) : until;
+        memcpy(this->winner_mac, previous_state->mac_addr, ESP_NOW_ETH_ALEN);
+    }
+
+#ifdef CONFIG_TINYUSB_ENABLED
+    if (is_new_buzz) { type_key(&received_state->key_config); }
+#endif
+
+    if (is_buzzing(own_state)) {
+        /* Without a controller to decide, the lower address wins */
+        if (peer_state == MODE_DEFAULT_STATE_BUZZER_ACTIVE &&
+            remaining > BUZZ_CONFLICT_MARGIN && this->buzzer_active_until > time + BUZZ_CONFLICT_MARGIN &&
+            memcmp(previous_state->mac_addr, my_mac_addr, ESP_NOW_ETH_ALEN) < 0 &&
+            !has_external_power && !is_controller_present()) {
+            this->rejectBuzz(remaining);
+        }
+        return;
+    }
+
+    if (is_new_buzz) {
+        this->ignore_buzzes_until = 0;
+    } else if (time < this->ignore_buzzes_until) {
+        return;
+    }
+
+    if (remaining > 0 && this->buzzer_disabled_until < time + remaining) {
+        reset_shutdown_timer();
+
+        if (only_one_may_buzz) {
+            this->buzzer_disabled_until = time + remaining;
+            this->setState(MODE_DEFAULT_STATE_DISABLED);
+            log_d("Received buzz from other node. Disabling for %" PRIu32 "ms", remaining);
         }
     }
 }
@@ -66,6 +150,7 @@ void ModeDefault::display() {
             fill_solid(leds, NUM_LEDS, baseColor.nscale8_video(BRIGHTNESS_DISABLED));
             break;
         case MODE_DEFAULT_STATE_BUZZER_ACTIVE:
+        case MODE_DEFAULT_STATE_BUZZER_FORCED:
             {
                 uint8_t scale;
                 uint8_t angle = (millis() / 10) % 256;
@@ -102,8 +187,7 @@ void ModeDefault::display() {
 
 bool ModeDefault::cleanup_peer_data(peer_data_t *peer_data) {
     /* If the peer must be disabled by now, update */
-    if (peer_data->node_info.current_mode == MODE_DEFAULT &&
-        peer_data->node_info.current_mode_state.node_state_default == MODE_DEFAULT_STATE_BUZZER_ACTIVE &&
+    if (is_buzzing(get_default_state(&peer_data->node_info)) &&
         (peer_data->node_info.mode_specific_state.mode_default.buzzer_active_remaining_ms + peer_data->last_seen) < millis()) {
         peer_data->node_info.current_mode_state.node_state_default = MODE_DEFAULT_STATE_IDLE;
         return true;
@@ -113,7 +197,7 @@ bool ModeDefault::cleanup_peer_data(peer_data_t *peer_data) {
 
 void ModeDefault::update_mode_specific_state(mode_specific_state_t *mode_state) {
     unsigned long time                                  = millis();
-    mode_state->mode_default.buzzer_active_remaining_ms = this->getState<node_state_default_t>() == MODE_DEFAULT_STATE_BUZZER_ACTIVE
+    mode_state->mode_default.buzzer_active_remaining_ms = is_buzzing(this->getState<node_state_default_t>())
                                                               ? (time > this->buzzer_active_until ? 0 : (this->buzzer_active_until - time))
                                                               : 0;
 }
@@ -131,13 +215,13 @@ void ModeDefault::setActive(bool active) {
 void ModeDefault::loop() {
     unsigned long time = millis();
 
-    if (this->getState<node_state_default_t>() == MODE_DEFAULT_STATE_BUZZER_ACTIVE && buzzStateUpdate) {
+    if (is_buzzing(this->getState<node_state_default_t>()) && buzzStateUpdate) {
         send_state_update();
     }
 
     static CEveryNMillis debounceBuzzerButton(50);
 
-    if (this->getState<node_state_default_t>() == MODE_DEFAULT_STATE_BUZZER_ACTIVE && time > this->buzzer_active_until) {
+    if (is_buzzing(this->getState<node_state_default_t>()) && time > this->buzzer_active_until) {
         log_d("Time's up! On cooldown for a bit.");
         this->setState(MODE_DEFAULT_STATE_DISABLED);
         if (this->buzzer_disabled_until != -1UL) {
@@ -155,7 +239,9 @@ void ModeDefault::loop() {
     if (digitalRead(BUZZER_BUTTON_PIN) == LOW) {
         if (!lastPushedBuzzerButton || !nvm_data.game_config.must_release_before_pressing) {
             if (this->getState<node_state_default_t>() == MODE_DEFAULT_STATE_IDLE) {
-                this->buzz();
+                /* Enabled on purpose while another buzzer is lit */
+                bool forced = time < this->ignore_buzzes_until && this->otherBuzzesUntil() > 0;
+                this->buzz(forced);
             }
         }
         lastPushedBuzzerButton = true;
@@ -167,17 +253,40 @@ void ModeDefault::loop() {
     }
 }
 
-void ModeDefault::buzz() {
+void ModeDefault::buzz(bool forced) {
     log_i("BUZZ! Sending state update");
 
-    unsigned long time = millis();
-    this->setState(MODE_DEFAULT_STATE_BUZZER_ACTIVE);
-    this->buzzer_active_until = time + nvm_data.game_config.buzzer_active_time;
+    this->buzzer_active_until = millis() + nvm_data.game_config.buzzer_active_time;
+    this->setState(forced ? MODE_DEFAULT_STATE_BUZZER_FORCED : MODE_DEFAULT_STATE_BUZZER_ACTIVE);
     send_state_update();
     buzzStateUpdate.reset();
 
     /* This is notable! Reset shutdown timer */
     reset_shutdown_timer();
+}
+
+/* Another buzzer was first */
+void ModeDefault::rejectBuzz(uint32_t remaining_ms) {
+    if (this->getState<node_state_default_t>() != MODE_DEFAULT_STATE_BUZZER_ACTIVE ||
+        nvm_data.game_config.can_buzz_while_other_is_active) {
+        return;
+    }
+
+    log_d("Another buzzer was first. Disabling for %" PRIu32 "ms", remaining_ms);
+    this->buzzer_disabled_until = millis() + remaining_ms;
+    this->setState(MODE_DEFAULT_STATE_DISABLED);
+    send_state_update();
+}
+
+/* All buzzers have been enabled or disabled at once, so nothing that happened before counts anymore */
+void ModeDefault::forgetBuzzes() {
+    this->buzzes_forgotten_at = millis();
+    this->winner_until        = 0;
+    this->ignore_buzzes_until = 0;
+}
+
+void ModeDefault::ignoreCurrentBuzzes() {
+    this->ignore_buzzes_until = this->otherBuzzesUntil();
 }
 
 ModeDefault *modeDefault = new ModeDefault();

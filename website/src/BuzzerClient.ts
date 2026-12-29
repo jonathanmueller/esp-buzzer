@@ -19,6 +19,8 @@ const RECONNECT_MS = { usb: 1000, bluetooth: 3000 };
 const ROUND_MARGIN_MS = 10000; // A lost report is only repeated with the next idle report
 const SILENT_AFTER_MS = 12000; // Idle buzzers report every 10 s
 
+const isBuzzing = (state: number) => state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_ACTIVE || state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_FORCED;
+
 export type Status = "off" | "connecting" | "connected" | "lost";
 
 export type Buzzer = {
@@ -260,7 +262,7 @@ export class BuzzerClient {
             this.clockOffset = Math.max(this.clockOffset, peer.last_seen - performance.now());
 
             const { current_mode, current_mode_state, mode_specific_state } = peer.node_info;
-            if (current_mode === node_mode_t.MODE_DEFAULT && current_mode_state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_ACTIVE) {
+            if (current_mode === node_mode_t.MODE_DEFAULT && isBuzzing(current_mode_state)) {
                 const cooldown = this.state.gameConfig?.deactivation_time_after_buzzing ?? 0;
                 this.roundEndsAt = performance.now() + mode_specific_state.mode_default.buzzer_active_remaining_ms + cooldown + ROUND_MARGIN_MS;
             }
@@ -291,7 +293,7 @@ export class BuzzerClient {
             playable,
             active,
             blocked: playable && (isDisabled || !active),
-            buzzing: playable && node_info.current_mode_state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_ACTIVE,
+            buzzing: playable && isBuzzing(node_info.current_mode_state),
             compatible: valid_version,
             silent: now - peer.last_seen > SILENT_AFTER_MS,
             rssi: peer.rssi,
@@ -365,7 +367,7 @@ export class BuzzerClient {
     }
 
     buzz(mac: string) {
-        return this.attempt(() => this.send(mac, command_t.COMMAND_BUZZ));
+        return this.attempt(() => this.send(mac, command_t.COMMAND_FORCE_BUZZ));
     }
 
     shutdown(mac: string) {

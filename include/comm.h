@@ -133,9 +133,10 @@ enum command_t : uint8_t {
     COMMAND_SET_COLOR         = 0x20,
     COMMAND_SET_GAME_CONFIG   = 0x21,
     COMMAND_SET_KEY_CONFIG    = 0x22,
-    COMMAND_BUZZ              = 0x30,
+    COMMAND_FORCE_BUZZ        = 0x30,
     COMMAND_SET_INACTIVE      = 0x31,
     COMMAND_SET_ACTIVE        = 0x32,
+    COMMAND_REJECT_BUZZ       = 0x33, /* Sent by the controller if another buzzer was first */
     COMMAND_RESET             = 0x40,
     COMMAND_SHUTDOWN          = 0x50,
     COMMAND_SET_MODE          = 0x60,
@@ -151,6 +152,9 @@ typedef struct {
         game_config_t game_config;
         key_config_t key_config;
         node_mode_t mode;
+        struct {
+            uint32_t remaining_ms; /* How long the winner stays lit */
+        } __attribute__((packed)) reject_buzz;
         uint8_t raw[0];
     } __attribute__((packed)) args;
 } __attribute__((packed)) payload_command_t;
@@ -182,7 +186,8 @@ void schedule_state_update();
 void send_scheduled_state_update();
 
 void reset_shutdown_timer();
-boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len);
+/* received_as_broadcast: the command came in by radio and was sent to all nodes */
+boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast = false);
 
 #ifdef __cplusplus
 }

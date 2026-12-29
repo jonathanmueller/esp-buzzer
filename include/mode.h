@@ -19,7 +19,12 @@ typedef enum : uint8_t {
     MODE_DEFAULT_STATE_IDLE,
     MODE_DEFAULT_STATE_DISABLED,
     MODE_DEFAULT_STATE_BUZZER_ACTIVE,
+    MODE_DEFAULT_STATE_BUZZER_FORCED, /* Lit regardless of other buzzers, never rejected */
 } node_state_default_t;
+
+inline bool is_buzzing(node_state_default_t state) {
+    return state == MODE_DEFAULT_STATE_BUZZER_ACTIVE || state == MODE_DEFAULT_STATE_BUZZER_FORCED;
+}
 
 typedef enum : uint8_t {
     MODE_SIMON_SAYS_STATE_IDLE,

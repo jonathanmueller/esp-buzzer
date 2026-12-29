@@ -36,7 +36,7 @@ export enum command_t {
     COMMAND_SET_COLOR = 0x20,
     COMMAND_SET_GAME_CONFIG = 0x21,
     COMMAND_SET_KEY_CONFIG = 0x22,
-    COMMAND_BUZZ = 0x30,
+    COMMAND_FORCE_BUZZ = 0x30,
     COMMAND_SET_INACTIVE = 0x31,
     COMMAND_SET_ACTIVE = 0x32,
     COMMAND_RESET = 0x40,
@@ -52,7 +52,8 @@ export enum node_mode_t {
 export enum node_state_default_t {
     MODE_DEFAULT_STATE_IDLE = 0,
     MODE_DEFAULT_STATE_DISABLED = 1,
-    MODE_DEFAULT_STATE_BUZZER_ACTIVE = 2
+    MODE_DEFAULT_STATE_BUZZER_ACTIVE = 2,
+    MODE_DEFAULT_STATE_BUZZER_FORCED = 3
 };
 
 /* The firmware swaps Shift and Alt compared to the HID standard (see ModeDefault::onReceiveState) */

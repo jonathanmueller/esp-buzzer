@@ -100,6 +100,7 @@ typedef struct {
 
 typedef struct {
     mac_addr_t mac_addr;
+    bool is_broadcast;
     uint8_t *data;
     int data_len;
 } espnow_event_recv_cb_t;
@@ -148,7 +149,8 @@ static void espnow_recv_cb(const esp_now_recv_info_t *esp_now_info, const uint8_
 
     evt.id = ESPNOW_RECV_CB;
     memcpy(recv_cb->mac_addr, mac_addr, ESP_NOW_ETH_ALEN);
-    recv_cb->data = (uint8_t *)malloc(len);
+    recv_cb->is_broadcast = IS_BROADCAST_ADDR(esp_now_info->des_addr);
+    recv_cb->data         = (uint8_t *)malloc(len);
     if (recv_cb->data == NULL) {
         log_e("Malloc receive data fail");
         return;
@@ -342,7 +344,9 @@ void cleanup_peer_list() {
     }
 }
 
-boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len) {
+boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast) {
+    bool is_broadcast = received_as_broadcast || IS_BROADCAST_ADDR(mac_addr);
+
     if (mac_addr != NULL &&
         (mac_addr[0] != 0 ||
          mac_addr[0] != 0 ||
@@ -434,14 +438,23 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                 return true;
             }
             break;
-        case COMMAND_BUZZ:
-            modeDefault->buzz();
+        case COMMAND_FORCE_BUZZ:
+            modeDefault->buzz(true);
+            return true;
+        case COMMAND_REJECT_BUZZ:
+            modeDefault->rejectBuzz(command->args.reject_buzz.remaining_ms);
             return true;
         case COMMAND_SET_INACTIVE:
+            if (is_broadcast) { modeDefault->forgetBuzzes(); }
             modeDefault->setActive(true);
             send_state_update();
             return true;
         case COMMAND_SET_ACTIVE:
+            if (is_broadcast) {
+                modeDefault->forgetBuzzes();
+            } else {
+                modeDefault->ignoreCurrentBuzzes();
+            }
             modeDefault->setActive(false);
             send_state_update();
             return true;
@@ -585,7 +598,7 @@ static void comm_task(void *pvParameter) {
                                 }
                                 break;
                             case ESP_DATA_TYPE_COMMAND:
-                                executeCommand(NULL, &data->payload.command, recv_cb->data_len - sizeof(espnow_data_type_t));
+                                executeCommand(NULL, &data->payload.command, recv_cb->data_len - sizeof(espnow_data_type_t), recv_cb->is_broadcast);
                                 break;
                             default:
                                 log_e("Unknown data packet received (type=%d)", data->type);
