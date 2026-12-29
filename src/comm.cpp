@@ -62,30 +62,20 @@ static espnow_data_t s_my_broadcast_info = {
 unsigned long time_of_last_keep_alive_communication = 0;
 unsigned long time_of_last_seen_peer                = 0;
 
-static esp_now_peer_info_t *malloc_peer_info(const uint8_t *mac) {
-    esp_now_peer_info_t *peer = (esp_now_peer_info_t *)malloc(sizeof(esp_now_peer_info_t));
-    if (peer == NULL) {
-        log_e("Malloc peer information fail");
-        // vSemaphoreDelete(s_espnow_queue);
-        // esp_now_deinit();
-        // return ESP_FAIL;
-    }
-    memset(peer, 0, sizeof(esp_now_peer_info_t));
-    peer->channel = CONFIG_ESPNOW_CHANNEL;
-    peer->ifidx   = ESPNOW_WIFI_IF;
-
-    peer->encrypt = false;
+static esp_err_t add_espnow_peer(const uint8_t *mac) {
+    esp_now_peer_info_t peer = {};
+    peer.channel             = CONFIG_ESPNOW_CHANNEL;
+    peer.ifidx               = ESPNOW_WIFI_IF;
+    peer.encrypt             = false;
 #ifdef CONFIG_ESPNOW_ENCRYPT
     if (!IS_BROADCAST_ADDR(mac)) {
-        peer->encrypt = true;
-        memcpy(peer->lmk, CONFIG_ESPNOW_LMK, ESP_NOW_KEY_LEN);
+        peer.encrypt = true;
+        memcpy(peer.lmk, CONFIG_ESPNOW_LMK, ESP_NOW_KEY_LEN);
     }
-#else
 #endif
+    memcpy(peer.peer_addr, mac, ESP_NOW_ETH_ALEN);
 
-    memcpy(peer->peer_addr, mac, ESP_NOW_ETH_ALEN);
-
-    return peer;
+    return esp_now_add_peer(&peer);
 }
 
 typedef enum {
@@ -152,7 +142,8 @@ static void espnow_recv_cb(const esp_now_recv_info_t *esp_now_info, const uint8_
     evt.id = ESPNOW_RECV_CB;
     memcpy(recv_cb->mac_addr, mac_addr, ESP_NOW_ETH_ALEN);
     recv_cb->is_broadcast = IS_BROADCAST_ADDR(esp_now_info->des_addr);
-    recv_cb->data         = (uint8_t *)malloc(len);
+    /* Zero-pad packets that are too short, e.g. from other firmware versions */
+    recv_cb->data = (uint8_t *)calloc(1, max((size_t)len, sizeof(espnow_data_t)));
     if (recv_cb->data == NULL) {
         log_e("Malloc receive data fail");
         return;
@@ -298,7 +289,7 @@ void send_ping(const uint8_t *mac_addr) {
     };
 
     peer_data_t *peer_data;
-    ESP_ERROR_CHECK(get_or_create_peer_info(mac_addr, &peer_data));
+    if (get_peer_info(mac_addr, &peer_data) != ESP_OK) { return; }
     peer_data->last_sent_ping_us = micros();
 
     esp_err_t ret = esp_now_send(mac_addr, (const uint8_t *)&ping, sizeof(ping));
@@ -358,23 +349,26 @@ void cleanup_peer_list() {
     }
 }
 
+/* The website addresses the device it is connected to with a MAC address of all zeros */
+static bool is_my_address(const uint8_t *mac_addr) {
+    static const mac_addr_t zero_mac = { 0 };
+    return memcmp(mac_addr, zero_mac, ESP_NOW_ETH_ALEN) == 0 || memcmp(mac_addr, my_mac_addr, ESP_NOW_ETH_ALEN) == 0;
+}
+
 boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast) {
     bool is_broadcast = received_as_broadcast || IS_BROADCAST_ADDR(mac_addr);
 
-    if (mac_addr != NULL &&
-        (mac_addr[0] != 0 ||
-         mac_addr[0] != 0 ||
-         mac_addr[0] != 0 ||
-         mac_addr[0] != 0 ||
-         mac_addr[0] != 0 ||
-         mac_addr[0] != 0) &&
-        0 != memcmp(mac_addr, my_mac_addr, ESP_NOW_ETH_ALEN)) {
+    if (mac_addr != NULL && !is_my_address(mac_addr)) {
         /* Don't execute here, but on peer node */
         log_v("Received a command for another peer.");
 
-        espnow_data_t relayed_command;
-        relayed_command.type = ESP_DATA_TYPE_COMMAND;
+        espnow_data_t relayed_command = {};
+        relayed_command.type          = ESP_DATA_TYPE_COMMAND;
 
+        if (len > sizeof(relayed_command.payload.command)) {
+            log_e("Command too long (%" PRIu32 " bytes)", len);
+            return false;
+        }
         memcpy(&relayed_command.payload.command, command, len);
 
         esp_err_t ret = esp_now_send(mac_addr, (uint8_t *)&relayed_command, sizeof(relayed_command));
@@ -535,23 +529,26 @@ static void comm_task(void *pvParameter) {
 
                                     payload_node_info_t *node_info = &data->payload.node_info;
 
-                                    CRGB node_color = get_effective_color(node_info->color, node_info->rgb);
-                                    log_v("Received node state from " MACSTR ": type=%d, color=%02x%02x%02x, mode=%d, ss_crc=%04x, battery=%dmV (%d%%)", MAC2STR(recv_cb->mac_addr), node_info->node_type, node_color.r, node_color.g, node_color.b, node_info->current_mode, node_info->mode_specific_state.mode_simon_says.game_config_crc, node_info->battery_voltage, node_info->battery_percent);
-
-                                    boolean notSeenBefore = false;
-                                    if (esp_now_is_peer_exist(recv_cb->mac_addr) == false) {
-                                        notSeenBefore = true;
-                                        /* If MAC address does not exist in peer list, add it to peer list. */
-                                        esp_now_peer_info_t *peer = malloc_peer_info(recv_cb->mac_addr);
-                                        log_v("Adding peer to list (" MACSTR ").", MAC2STR(peer->peer_addr));
-                                        ESP_ERROR_CHECK(esp_now_add_peer(peer));
-                                        free(peer);
-                                    }
+                                    log_v("Received node state from " MACSTR ": type=%d, color=%d, mode=%d, ss_crc=%04x, battery=%dmV (%d%%)", MAC2STR(recv_cb->mac_addr), node_info->node_type, node_info->color, node_info->current_mode, node_info->mode_specific_state.mode_simon_says.game_config_crc, node_info->battery_voltage, node_info->battery_percent);
 
                                     peer_data_t *peer_data;
-                                    ESP_ERROR_CHECK(get_or_create_peer_info(recv_cb->mac_addr, &peer_data));
+                                    if (get_or_create_peer_info(recv_cb->mac_addr, &peer_data) != ESP_OK) {
+                                        log_w("Peer list is full. Ignoring " MACSTR ".", MAC2STR(recv_cb->mac_addr));
+                                        break;
+                                    }
+                                    peer_data->last_seen = time;
 
-                                    peer_data->last_seen     = time;
+                                    boolean notSeenBefore = !esp_now_is_peer_exist(recv_cb->mac_addr);
+                                    if (notSeenBefore) {
+                                        log_v("Adding peer to list (" MACSTR ").", MAC2STR(recv_cb->mac_addr));
+                                        esp_err_t ret = add_espnow_peer(recv_cb->mac_addr);
+                                        if (ret != ESP_OK) {
+                                            log_e("Could not add " MACSTR ": %s", MAC2STR(recv_cb->mac_addr), esp_err_to_name(ret));
+                                            remove_peer_info(recv_cb->mac_addr);
+                                            break;
+                                        }
+                                    }
+
                                     peer_data->valid_version = (node_info->version == VERSION_CODE);
                                     if (peer_data->valid_version) {
                                         get_current_mode()->onReceiveState(peer_data, node_info);
@@ -715,9 +712,7 @@ static esp_err_t espnow_init(void) {
     ESP_ERROR_CHECK(esp_now_set_pmk((uint8_t *)CONFIG_ESPNOW_PMK));
 
     /* Add broadcast peer information to peer list. */
-    esp_now_peer_info_t *peer = malloc_peer_info(s_broadcast_mac);
-    ESP_ERROR_CHECK(esp_now_add_peer(peer));
-    free(peer);
+    ESP_ERROR_CHECK(add_espnow_peer(s_broadcast_mac));
 
     xTaskCreate(&comm_task, "comm_task", 4096, NULL, TASK_PRIO_COMM, NULL);
 

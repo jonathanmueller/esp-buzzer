@@ -234,17 +234,19 @@ bool vendorRequestCallback(uint8_t rhport, uint8_t requestStage, arduino_usb_con
                 }
                 break;
             case USB_REQUEST_VENDOR_DEVICE_SEND_COMMAND:
-                if (request->wLength < 7 || request->bmRequestDirection != REQUEST_DIRECTION_OUT) {
-                    break;
-                }
-
                 static struct {
                     uint8_t dst_mac_addr[6];
                     payload_command_t command;
                 } __attribute__((packed)) command_to_send;
+
+                if (request->wLength <= sizeof(command_to_send.dst_mac_addr) || request->wLength > sizeof(command_to_send) ||
+                    request->bmRequestDirection != REQUEST_DIRECTION_OUT) {
+                    break;
+                }
                 result = true;
 
                 if (requestStage == CONTROL_STAGE_SETUP) {
+                    memset(&command_to_send, 0, sizeof(command_to_send)); // Arguments might be missing
                     result = Vendor.sendResponse(rhport, request, &command_to_send, request->wLength);
                 } else if (requestStage == CONTROL_STAGE_ACK) {
                     executeCommand(command_to_send.dst_mac_addr, &command_to_send.command, request->wLength - sizeof(command_to_send.dst_mac_addr));
