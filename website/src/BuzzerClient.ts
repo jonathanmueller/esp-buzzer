@@ -17,8 +17,8 @@ const RESEND_INACTIVE_MS = 80;
 const RESEND_ACTIVE_MS = 260;
 const RESEND_SLOW_MS = 1000;
 const RECONNECT_MS = { usb: 1000, bluetooth: 3000 };
-const ROUND_MARGIN_MS = 10000; // A lost report is only repeated with the next idle report
-const SILENT_AFTER_MS = 12000; // Idle buzzers report every 10 s
+const ROUND_MARGIN_MS = 5000; // A lost report is only repeated with the next idle report
+const SILENT_AFTER_MS = 7000; // Idle buzzers report every 2 s
 const REQUEST_DEBUG_LOG_MS = 3000; // The devices stop sending their log 10 s after the last request
 
 const isCompatible = (peer: peer_data_t) => peer.version === EXPECTED_DEVICE_VERSION;

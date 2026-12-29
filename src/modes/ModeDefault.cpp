@@ -4,7 +4,7 @@
 #include "custom_usb.h"
 #include "battery.h"
 
-static CEveryNMillis buzzStateUpdate(ACCOUNCEMENT_INTERVAL_WHILE_ACTIVE);
+static CEveryNMillis buzzStateUpdate(ANNOUNCEMENT_INTERVAL_WHILE_ACTIVE);
 static const uint8_t buzz_repeat_delays[] = BUZZ_REPEAT_DELAYS;
 
 /* When the controller last rejected a peer, same order as peer_data_table */
@@ -252,12 +252,13 @@ void ModeDefault::loop() {
             this->buzzer_disabled_until = time + nvm_data.game_config.deactivation_time_after_buzzing;
         }
         send_state_update();
+        send_last_state_to_controllers();
     }
 
     if (this->getState<node_state_default_t>() == MODE_DEFAULT_STATE_DISABLED && time > this->buzzer_disabled_until) {
         log_d("Re-enabling.");
         this->setState(MODE_DEFAULT_STATE_IDLE);
-        send_state_update();
+        schedule_state_update(); /* All buzzers do this at the same time */
     }
 
     if (digitalRead(BUZZER_BUTTON_PIN) == LOW) {

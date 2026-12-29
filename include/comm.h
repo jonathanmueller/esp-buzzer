@@ -214,7 +214,7 @@ void update_my_info();
 
 void send_state_update();
 void send_last_state_to_controllers();
-void schedule_state_update();
+void schedule_state_update(); /* For everything that several devices do at the same time */
 void send_scheduled_state_update();
 
 void reset_shutdown_timer();

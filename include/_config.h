@@ -56,8 +56,9 @@
 // Comm
 #define VERSION_CODE                       0x16      // Increment in case of breaking struct changes in communication
 #define SECONDS_TO_REMEMBER_PEERS          30
-#define ACCOUNCEMENT_INTERVAL_SECONDS      10
-#define ACCOUNCEMENT_INTERVAL_WHILE_ACTIVE 200       // [ms]
+#define ANNOUNCEMENT_INTERVAL              2000      // [ms] The website shows "no signal" after 7 s
+#define ANNOUNCEMENT_INTERVAL_WHILE_ACTIVE 200       // [ms]
+#define STATE_ANSWER_MAX_DELAY             30        // [ms] Every device waits a random time, so that the answers to a broadcast do not collide
 #define SHUTDOWN_TIME_NO_BUZZING_SECONDS   (60 * 20) // 20 minutes without buzzing, even when others are around -> shut down
 #define SHUTDOWN_TIME_NO_COMMS_SECONDS     (60 * 5)  // 5 minutes without another nearby buzzer -> shutdown
 #define DEFAULT_PING_INTERVAL              10000     // Ping interval

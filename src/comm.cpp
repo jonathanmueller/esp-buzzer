@@ -222,7 +222,12 @@ void update_my_info() {
     xSemaphoreGiveRecursive(s_my_info_mutex);
 }
 
+static volatile bool is_state_update_scheduled          = false;
+static volatile unsigned long state_update_scheduled_at = 0;
+static volatile uint32_t state_update_delay             = 0;
+
 void send_state_update() {
+    is_state_update_scheduled = false;
     xSemaphoreTakeRecursive(s_my_info_mutex, portMAX_DELAY);
     update_my_info();
     esp_err_t ret = esp_now_send(s_broadcast_mac, (const uint8_t *)&s_my_broadcast_info, sizeof(s_my_broadcast_info));
@@ -250,16 +255,15 @@ void send_last_state_to_controllers() {
     xSemaphoreGiveRecursive(s_my_info_mutex);
 }
 
-static bool scheduled_state_update = false;
 void schedule_state_update() {
-    scheduled_state_update = true;
+    if (is_state_update_scheduled) { return; }
+    state_update_scheduled_at = millis();
+    state_update_delay        = esp_random() % STATE_ANSWER_MAX_DELAY;
+    is_state_update_scheduled = true;
 }
 
 void send_scheduled_state_update() {
-    if (scheduled_state_update) {
-        scheduled_state_update = false;
-        send_state_update();
-    }
+    if (is_state_update_scheduled && millis() - state_update_scheduled_at >= state_update_delay) { send_state_update(); }
 }
 
 esp_err_t get_peer_info(const uint8_t *mac_addr, peer_data_t **data) {
@@ -433,6 +437,14 @@ static void send_game_config_if_different(peer_data_t *peer) {
     executeCommand(peer->mac_addr, &command, sizeof(command));
 }
 
+static void answer_with_state(bool is_broadcast) {
+    if (is_broadcast) {
+        schedule_state_update();
+    } else {
+        send_state_update();
+    }
+}
+
 boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, const uint8_t *sender, bool received_as_broadcast) {
     bool is_broadcast = received_as_broadcast || IS_BROADCAST_ADDR(mac_addr);
 
@@ -477,13 +489,13 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                     buzzer_color_rgb = CRGB(nvm_data.rgb[0], nvm_data.rgb[1], nvm_data.rgb[2]);
 
                     nvm_save();
-                    send_state_update();
+                    answer_with_state(is_broadcast);
                     return true;
                 } else if (color < COLOR_NUM) {
                     nvm_data.color = color;
                     buzzer_color   = nvm_data.color;
                     nvm_save();
-                    send_state_update();
+                    answer_with_state(is_broadcast);
                     return true;
                 }
                 return false;
@@ -503,7 +515,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                         nvm_save();
                         allow_sending_game_config();
                     }
-                    send_state_update();
+                    answer_with_state(is_broadcast);
                     return true;
                 }
             }
@@ -514,7 +526,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                 log_d("Received key config update.");
                 nvm_data.key_config = *key_config;
                 nvm_save();
-                send_state_update();
+                answer_with_state(is_broadcast);
                 return true;
             }
             break;
@@ -541,7 +553,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
         case COMMAND_SET_INACTIVE:
             if (is_broadcast) { modeDefault->forgetBuzzes(); }
             modeDefault->setActive(true);
-            send_state_update();
+            answer_with_state(is_broadcast);
             return true;
         case COMMAND_SET_ACTIVE:
             if (is_broadcast) {
@@ -550,7 +562,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                 modeDefault->ignoreCurrentBuzzes();
             }
             modeDefault->setActive(false);
-            send_state_update();
+            answer_with_state(is_broadcast);
             return true;
         case COMMAND_RESET:
             log_d("Received restart command.");
@@ -580,7 +592,8 @@ static void comm_maintenance() {
 
     EVERY_N_SECONDS(1) { cleanup_peer_list(); }
 
-    EVERY_N_SECONDS(ACCOUNCEMENT_INTERVAL_SECONDS) { send_state_update(); }
+    EVERY_N_MILLIS(ANNOUNCEMENT_INTERVAL) { schedule_state_update(); }
+    send_scheduled_state_update(); /* loop() is blocked in config mode */
 
     if (!has_external_power) {
         /* Check for ">" in both of these time delta checks, otherwise an integer underflow will occur */
@@ -670,7 +683,7 @@ static void comm_task(void *pvParameter) {
                         switch (data->type) {
                             case ESP_DATA_TYPE_JOIN_ANNOUNCEMENT:
                                 /* Give them my info */
-                                send_state_update();
+                                schedule_state_update();
 
                                 time_of_last_keep_alive_communication = time; // This is a notable event -> reset shutdown timer
 
