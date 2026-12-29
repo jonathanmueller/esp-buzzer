@@ -24,6 +24,11 @@ extern CRGB baseColor;
 
 extern CRGB leds[NUM_LEDS];
 
+extern volatile uint16_t led_current; // [mA] estimate for the frame currently shown
+
 void led_setup();
+
+// Shows leds[] and updates led_current
+void led_show();
 
 CRGB get_effective_color(color_t color, uint8_t rgb[3]);

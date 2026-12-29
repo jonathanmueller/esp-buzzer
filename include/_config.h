@@ -10,13 +10,34 @@
 
 // Battery
 #define BAT_VOLTAGE_EXTERNAL_POWER         6000
-#define BAT_VOLTAGE_100_PCT                4200
-#define BAT_VOLTAGE_50_PCT                 3700
-#define BAT_VOLTAGE_0_PCT                  3200
+#define BAT_VOLTAGE_CUTOFF                 3100 // [mV] measured under load, counts as empty regardless of the estimate
 
-#define BAT_VOLTAGE_FILTER_SIZE            16
+#define BAT_SAMPLE_INTERVAL                50   // [ms]
+#define BAT_SAMPLE_READINGS                2    // ADC readings averaged per sample
+#define BAT_SAMPLE_QUEUE_SIZE              32
+#define BAT_UPDATE_INTERVAL                500  // [ms]
+#define BAT_VOLTAGE_FILTER_SIZE            16   // [updates] measured voltage
+#define BAT_OCV_FILTER_SIZE                60   // [updates] load-compensated voltage
+
+#define BAT_BASE_CURRENT                   80   // [mA] everything except the LEDs
+#define BAT_RESISTANCE_DEFAULT             400  // [mOhm] cell, protection board, wires; used until a value has been learned
+#define BAT_RESISTANCE_MIN                 100  // An unnoticed charger makes the resistance look lower
+#define BAT_RESISTANCE_MAX                 1500
+#define BAT_LEARN_SAMPLES                  40   // Samples per window, about 2-3 s
+#define BAT_LEARN_MIN_VARIATION            2e5f // [mA^2] summed squared deviation of the LED current needed for a measurement, about 1-3 buzzes
+#define BAT_LEARN_MEASUREMENTS             5    // The median of the last measurements is used
+#define BAT_LEARN_SAVE_INTERVAL            10   // [measurements] once enough have been collected
+
+#define BAT_CHARGE_STEP                    50   // [mV] sudden voltage change that means a charger has been connected or disconnected
+#define BAT_CHARGE_STEP_UPDATES            8    // [updates] in which the change has to happen
+#define BAT_CHARGE_STEP_MAX_SKIPPED        60   // [updates] longest time with a different LED current, e.g. the buzz animation
+#define BAT_CHARGE_STEP_MAX_LOAD_CHANGE    20   // [mA] ignore voltage changes if the LED current changes more than this
+
+#define BAT_RISE_THRESHOLD                 0.08 // The shown charge only rises if the estimate is this much higher ...
+#define BAT_RISE_TIME                      60   // [s] ... for this long, i.e. while charging
 
 #define LOW_BATTERY_THRESHOLD              0.01
+#define LOW_BATTERY_RECOVERY_THRESHOLD     0.05
 
 // Game
 #define BUZZER_ACTIVE_TIME                 5000
@@ -44,7 +65,7 @@
 
 // Led
 #define NUM_LEDS                           38
-#define MAX_CURRENT                        1500 // mA
+#define MAX_CURRENT                        900 // [mA] all LEDs together
 
 #define SHUTDOWN_ANIMATION_DURATION        1000
 #define FLASH_EFFECT_PRE_FLASH_COUNT       4

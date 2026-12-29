@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include "battery.h"
 #include "button.h"
 #include "led.h"
@@ -34,6 +35,35 @@ void check_safe_mode() {
     }
 }
 
+/* Unexpected restarts mostly happen on battery, where nobody reads the log. So count them permanently. */
+static void log_restarts() {
+    static const struct {
+        esp_reset_reason_t reason;
+        const char *name;
+    } reasons[] = {
+        { ESP_RST_POWERON, "power_on" }, // Battery connected or voltage collapsed completely
+        { ESP_RST_BROWNOUT, "brownout" },
+        { ESP_RST_PANIC, "panic" },
+        { ESP_RST_INT_WDT, "int_wdt" },
+        { ESP_RST_TASK_WDT, "task_wdt" },
+        { ESP_RST_WDT, "wdt" },
+    };
+
+    Preferences preferences;
+    if (!preferences.begin("restarts", false)) { return; }
+    for (const auto &entry : reasons) {
+        uint32_t count = preferences.getUInt(entry.name, 0);
+        if (esp_reset_reason() == entry.reason) {
+            count++;
+            preferences.putUInt(entry.name, count);
+        }
+        if (count > 0) {
+            log_i("Restarts by %s: %" PRIu32, entry.name, count);
+        }
+    }
+    preferences.end();
+}
+
 void setup(void) {
     Serial.begin(115200);
 #if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
@@ -47,6 +77,7 @@ void setup(void) {
     log_i("Starting application...");
 
     nvm_setup();
+    log_restarts();
     battery_setup();
     button_setup();
     led_setup();

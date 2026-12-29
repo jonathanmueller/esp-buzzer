@@ -19,7 +19,21 @@ CRGB colors[] = {
     CRGB::White
 };
 
+volatile uint16_t led_current = 0;
+
+// FastLED's power model assumes 5 V. WS2812B draw about the same current at battery voltage.
+#define LED_MODEL_VOLTAGE 5
+#define LED_MAX_POWER     (LED_MODEL_VOLTAGE * MAX_CURRENT) // [mW]
+
 void led_task(void *param);
+
+void led_show() {
+    uint8_t brightness = calculate_max_brightness_for_power_mW(FastLED.getBrightness(), LED_MAX_POWER);
+    uint32_t power     = calculate_unscaled_power_mW(leds, NUM_LEDS) * brightness / 256;
+
+    FastLED.show();
+    led_current = power / LED_MODEL_VOLTAGE;
+}
 
 void led_setup() {
     gpio_deep_sleep_hold_dis();
@@ -32,7 +46,7 @@ void led_setup() {
     digitalWrite(LED_ENABLE_PIN, LOW);
 
     FastLED.addLeds<WS2812B, LED_PIN, GRB>(leds, NUM_LEDS);
-    FastLED.setMaxPowerInVoltsAndMilliamps(3.7, MAX_CURRENT);
+    FastLED.setMaxPowerInMilliWatts(LED_MAX_POWER);
     FastLED.setBrightness(255);
 
     buzzer_color     = nvm_data.color;
@@ -117,8 +131,13 @@ void led_task(void *param) {
             }
         }
 
-        FastLED.show();
+        led_show();
         vTaskDelay(10 / portTICK_PERIOD_MS);
+
+        EVERY_N_MILLIS(BAT_SAMPLE_INTERVAL) {
+            FastLED.wait();
+            battery_sample();
+        }
     }
 
     vTaskDelete(NULL);
