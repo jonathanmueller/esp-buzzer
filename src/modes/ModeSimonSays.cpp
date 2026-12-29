@@ -461,6 +461,8 @@ void ModeSimonSays::display() {
             } else {
                 /* show game participants */
                 fill_solid(leds, NUM_LEDS, 0);
+                if (this->num_participants == 0) { break; }
+
                 uint8_t LEDS_PER_PARTICIPANT = NUM_LEDS / this->num_participants;
                 for (uint8_t i = 0; i < this->num_participants; i++) {
                     if (memcmp(this->game_participants[i], s_broadcast_mac, ESP_NOW_ETH_ALEN) == 0) {

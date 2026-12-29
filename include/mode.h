@@ -41,5 +41,6 @@ typedef union {
 
 extern node_state_t current_state;
 extern unsigned long last_state_change;
+void mode_validate();
 void mode_setup();
 void set_state(node_state_t state);

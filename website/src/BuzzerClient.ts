@@ -376,13 +376,8 @@ export class BuzzerClient {
 
     shutdownAll() {
         return this.attempt(async () => {
-            if (this.state.type === "bluetooth") {
-                /* The connected device is a buzzer itself and must be the last one to go */
-                await this.send(BROADCAST_MAC, command_t.COMMAND_SHUTDOWN);
-                return;
-            }
-            /* A broadcast would restart the controller, too */
-            for (const { mac } of this.state.buzzers) await this.send(mac, command_t.COMMAND_SHUTDOWN);
+            /* One by one, because broadcasts get lost more easily. A buzzer connected via Bluetooth is first in its own list and must be the last one to go. */
+            for (const { mac } of [...this.state.buzzers].reverse()) await this.send(mac, command_t.COMMAND_SHUTDOWN);
         });
     }
 

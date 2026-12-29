@@ -290,7 +290,7 @@ void ModeDefault::rejectBuzz(uint32_t remaining_ms) {
         return;
     }
 
-    log_d("Another buzzer was first. Disabling for %" PRIu32 "ms", remaining_ms);
+    log_d("Buzz rejected. Disabling for %" PRIu32 "ms", remaining_ms);
     this->buzzer_disabled_until = millis() + remaining_ms;
     this->setState(MODE_DEFAULT_STATE_DISABLED);
     send_state_update();

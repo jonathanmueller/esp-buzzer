@@ -79,6 +79,7 @@ void setup(void) {
     nvm_setup();
     log_restarts();
     battery_setup();
+    mode_validate();
     button_setup();
     led_setup();
     comm_setup();

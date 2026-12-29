@@ -438,7 +438,10 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
         case COMMAND_SET_MODE:
             {
                 node_mode_t mode = command->args.mode;
-                if (mode < node_mode_t::NUM_MODES) {
+                if (has_external_power) {
+                    /* The controller is not a player */
+                    log_d("Ignoring mode command.");
+                } else if (mode < node_mode_t::NUM_MODES) {
                     set_mode(mode);
                 } else {
                     log_e("Received invalid mode %d", mode);
@@ -471,6 +474,11 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
             esp_restart();
             return true;
         case COMMAND_SHUTDOWN:
+            if (has_external_power) {
+                /* The controller has no button to turn it on again */
+                log_d("Ignoring shutdown command.");
+                return true;
+            }
             log_d("Received shutdown command.");
             shutdown(true);
             return true;
@@ -500,7 +508,7 @@ static void comm_task(void *pvParameter) {
         static uint32_t logged_dropped_events = 0;
         if (dropped_events != logged_dropped_events) {
             logged_dropped_events = dropped_events;
-            log_w("Queue full. Dropped %" PRIu32 " events since the start.", logged_dropped_events);
+            log_w("Queue full, dropped %" PRIu32 " events.", logged_dropped_events);
         }
 
         if (newQueueEntry == pdTRUE) {
