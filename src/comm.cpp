@@ -453,7 +453,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
             return true;
         case COMMAND_SHUTDOWN:
             log_d("Received shutdown command.");
-            shutdown(true, true);
+            shutdown(true);
             return true;
         default:
             log_d("Unknown command received (id=%d)", command->command);
@@ -612,11 +612,11 @@ static void comm_task(void *pvParameter) {
                 if ((time > time_of_last_keep_alive_communication) && (time - time_of_last_keep_alive_communication > (SHUTDOWN_TIME_NO_BUZZING_SECONDS * 1000))) {
                     log_i("Nobody pushing any buttons. Shutting down...");
                     FastLED.setBrightness(10);
-                    shutdown(false, true);
+                    shutdown(true);
                 } else if ((time > time_of_last_seen_peer) && (time - time_of_last_seen_peer > (SHUTDOWN_TIME_NO_COMMS_SECONDS * 1000))) {
                     log_i("No other buzzer near me. Shutting down...");
                     FastLED.setBrightness(10);
-                    shutdown(false, true);
+                    shutdown(true);
                 }
             }
 

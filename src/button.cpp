@@ -101,7 +101,7 @@ void button_loop() {
         if (time - back_button_pressed_since > 3000) {
             /* Shutdown */
             log_d("Shutting down...");
-            shutdown(true, false);
+            shutdown(false);
         }
     } else {
         if (debounceBackButtonRelease) {

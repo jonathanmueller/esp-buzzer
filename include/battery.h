@@ -11,4 +11,4 @@ extern bool has_external_power;
 void battery_setup();
 void battery_loop();
 
-void shutdown(bool turnOffLEDs, bool allowWakeupWithBuzzer);
+void shutdown(bool allowWakeupWithBuzzer);

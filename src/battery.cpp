@@ -73,7 +73,7 @@ void battery_loop() {
 
             if (low_battery_counter > 60) {
                 log_e("Low battery, shutting down.");
-                shutdown(true, false);
+                shutdown(false);
             }
 
         } else {
@@ -85,7 +85,7 @@ void battery_loop() {
     EVERY_N_SECONDS(60) { log_d("Battery voltage: %.3fV (%.1f%%)", battery_voltage / 1000.0f, battery_percent * 100); }
 }
 
-void shutdown(bool turnOffLEDs, bool allowWakeupWithBuzzer) {
+void shutdown(bool allowWakeupWithBuzzer) {
 #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
     esp_deep_sleep_enable_gpio_wakeup(
         (allowWakeupWithBuzzer ? (1 << BUZZER_BUTTON_PIN) : 0) | (esp_sleep_is_valid_wakeup_gpio((gpio_num_t)BACK_BUTTON_PIN) ? (1 << BACK_BUTTON_PIN) : 0),
@@ -93,18 +93,16 @@ void shutdown(bool turnOffLEDs, bool allowWakeupWithBuzzer) {
 
     set_state(STATE_SHUTDOWN);
     delay(SHUTDOWN_ANIMATION_DURATION);
-    if (turnOffLEDs) {
-        FastLED.setBrightness(0);
-        FastLED.show();
+    FastLED.setBrightness(0);
+    FastLED.show();
 
-        // Disable MOSFET
-        digitalWrite(LED_ENABLE_PIN, HIGH);
-        gpio_deep_sleep_hold_en();
-        if (ESP_OK != gpio_hold_en((gpio_num_t)LED_ENABLE_PIN)) {
-            log_e("Could not enable deep sleep hold mode for LED enable pin");
-        }
-        delay(200);
+    // Disable MOSFET
+    digitalWrite(LED_ENABLE_PIN, HIGH);
+    gpio_deep_sleep_hold_en();
+    if (ESP_OK != gpio_hold_en((gpio_num_t)LED_ENABLE_PIN)) {
+        log_e("Could not enable deep sleep hold mode for LED enable pin");
     }
+    delay(200);
 
     while ((allowWakeupWithBuzzer && digitalRead(BUZZER_BUTTON_PIN) == LOW) || digitalRead(BACK_BUTTON_PIN) == LOW) {
         yield();
