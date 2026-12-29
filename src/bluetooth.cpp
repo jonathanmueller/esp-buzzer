@@ -2,6 +2,8 @@
 #include "_config.h"
 #include "battery.h"
 #include "comm.h"
+#include "led.h"
+#include "nvm.h"
 #include "esp32-hal-log.h"
 #include <BLE.h>
 
@@ -13,20 +15,13 @@
 #define UUID_CHARACTERISTIC_VERSION      "4d3c98dc-2970-496a-bc20-c1295abc9730"
 #define UUID_CHARACTERISTIC_EXEC_COMMAND "d384392d-e53e-4c21-a598-f7bf8ccfcb66"
 #define UUID_CHARACTERISTIC_PEER_LIST    "f7551fb0-05c3-4dff-a944-4980f40779e1"
+#define UUID_CHARACTERISTIC_GAME_CONFIG  "8058af4e-3603-49ca-8cb2-ac95255d2220"
 
 #define UUID_SERVICE_BATTERY             "180f"
 #define UUID_CHARACTERISTIC_BATTERY      "2a19"
 
 // Format "opaque structure" of the presentation format descriptor (0x2904), not defined by the BLE library
 #define FORMAT_OPAQUE 27
-
-BLECharacteristic characteristicPeerList;
-
-void bluetooth_notify_peer_list_changed() {
-    if (characteristicPeerList) {
-        characteristicPeerList.notify();
-    }
-}
 
 static uint8_t connected_clients = 0;
 
@@ -62,6 +57,14 @@ static void onReadPeerList(BLECharacteristic &characteristic, const BLEConnInfo 
     characteristic.setValue((const uint8_t *)peer_data_table, sizeof(peer_data_table));
 }
 
+static void onReadGameConfig(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
+    characteristic.setValue((const uint8_t *)&nvm_data.game_config, sizeof(nvm_data.game_config));
+}
+
+static void onReadBattery(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
+    characteristic.setValue(&battery_percent_rounded, 1);
+}
+
 static const uint8_t _VERSION_CODE = VERSION_CODE;
 
 static void describe(BLECharacteristic &characteristic, const char *description, uint8_t format) {
@@ -85,12 +88,15 @@ void bluetooth_start() {
 
     log_d("Starting bluetooth...");
 
-    BTStatus status = BLE.begin("Buzzer Controller");
+    char name[32];
+    snprintf(name, sizeof(name), "Buzzer %s %02X:%02X", get_color_name(), my_mac_addr[4], my_mac_addr[5]);
+
+    BTStatus status = BLE.begin(name);
     if (!status) {
         log_e("Could not start bluetooth: %s", status.toString());
         return;
     }
-    // The peer list does not fit into one notification with the default MTU
+    // The peer list needs many packets with the default MTU
     BLE.setMTU(BLE_ATT_MTU);
 
     connected_clients = 0;
@@ -108,14 +114,18 @@ void bluetooth_start() {
     describe(execCommand, "Execute Command", FORMAT_OPAQUE);
     execCommand.onWrite(onExecCommand);
 
-    BLECharacteristic peerList = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_PEER_LIST), BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
+    BLECharacteristic peerList = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_PEER_LIST), BLEProperty::Read, BLEPermission::ReadOpen);
     describe(peerList, "Peer List", FORMAT_OPAQUE);
     peerList.onRead(onReadPeerList);
+
+    BLECharacteristic gameConfig = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_GAME_CONFIG), BLEProperty::Read, BLEPermission::ReadOpen);
+    describe(gameConfig, "Game Config", FORMAT_OPAQUE);
+    gameConfig.onRead(onReadGameConfig);
 
     BLEService batteryService = server.createService(BLEUUID(UUID_SERVICE_BATTERY));
     BLECharacteristic battery = batteryService.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_BATTERY), BLEProperty::Read, BLEPermission::ReadOpen);
     describe(battery, "Battery Level", BLEDescriptor::FORMAT_UINT8);
-    battery.setValue(&battery_percent_rounded, 1);
+    battery.onRead(onReadBattery);
 
     status = server.start();
     if (!status) {
@@ -123,7 +133,6 @@ void bluetooth_start() {
         BLE.end();
         return;
     }
-    characteristicPeerList = peerList;
 
     BLEAdvertising advertising = BLE.getAdvertising();
     advertising.addServiceUUID(BLEUUID(UUID_SERVICE));
@@ -144,7 +153,6 @@ void bluetooth_stop() {
     }
 
     log_d("Stopping bluetooth...");
-    characteristicPeerList = BLECharacteristic();
     BLE.stopAdvertising();
     BLE.end();
     connected_clients = 0;

@@ -32,3 +32,4 @@ void led_setup();
 void led_show();
 
 CRGB get_effective_color(color_t color, uint8_t rgb[3]);
+const char *get_color_name();

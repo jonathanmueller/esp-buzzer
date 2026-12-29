@@ -8,6 +8,7 @@ export const UUID_SERVICE = "20d86bb5-f515-4671-8a88-32fddb20920c";
 export const UUID_CHARACTERISTIC_VERSION = "4d3c98dc-2970-496a-bc20-c1295abc9730";
 export const UUID_CHARACTERISTIC_EXEC_COMMAND = "d384392d-e53e-4c21-a598-f7bf8ccfcb66";
 export const UUID_CHARACTERISTIC_PEER_LIST = "f7551fb0-05c3-4dff-a944-4980f40779e1";
+export const UUID_CHARACTERISTIC_GAME_CONFIG = "8058af4e-3603-49ca-8cb2-ac95255d2220";
 
 export function isBroadcastMac(mac_addr: Uint8Array) {
     return mac_addr.every(x => x === 0xFF);

@@ -6,28 +6,19 @@ import DurationInput from "./DurationInput";
 import Tabs from "./Tabs";
 import { led_effect_t } from "./util";
 
-/* Shown if the current config can not be read (Bluetooth). Same as the initial values in nvm.cpp. */
-const DEFAULT_CONFIG: GameConfig = {
-    buzzer_active_time: 5000,
-    deactivation_time_after_buzzing: 3000,
-    buzz_effect: led_effect_t.EFFECT_FLASH_WHITE,
-    can_buzz_while_other_is_active: false,
-    must_release_before_pressing: true,
-};
-
 const EFFECTS = [
     { value: led_effect_t.EFFECT_NONE, label: "Keiner" },
     { value: led_effect_t.EFFECT_FLASH_WHITE, label: "Weißer Blitz" },
     { value: led_effect_t.EFFECT_FLASH_BASE_COLOR, label: "Farbiger Blitz" },
 ];
 
-function GameConfigForm({ onClose }: { onClose: () => void; }) {
-    const { gameConfig, status } = useClient();
-    const [config, setConfig] = useState(gameConfig ?? DEFAULT_CONFIG);
+function GameConfigForm({ gameConfig, onClose }: { gameConfig: GameConfig, onClose: () => void; }) {
+    const { status } = useClient();
+    const [config, setConfig] = useState(gameConfig);
     const [isSaving, setIsSaving] = useState(false);
     const update = (change: Partial<GameConfig>) => setConfig(previous => ({ ...previous, ...change }));
 
-    const isChanged = !gameConfig || (Object.keys(config) as (keyof GameConfig)[]).some(key => config[key] !== gameConfig[key]);
+    const isChanged = (Object.keys(config) as (keyof GameConfig)[]).some(key => config[key] !== gameConfig[key]);
 
     const onSave = async () => {
         setIsSaving(true);
@@ -55,14 +46,17 @@ function GameConfigForm({ onClose }: { onClose: () => void; }) {
 }
 
 function GameConfigButton({ className, isDisabled }: { className?: string, isDisabled?: boolean; }) {
+    const { gameConfig } = useClient();
     const [isOpen, setIsOpen] = useState(false);
+
+    if (isOpen && !gameConfig) setIsOpen(false); // Disconnected
 
     return <Popover className="dark text-foreground" placement="bottom" isOpen={isOpen} onOpenChange={setIsOpen}>
         <PopoverTrigger>
             <Button disableRipple variant="light" radius="none" className={className} isDisabled={isDisabled} startContent={<Sliders />}>Spielkonfiguration</Button>
         </PopoverTrigger>
         <PopoverContent className="popup w-96 max-w-[calc(100vw-1.5rem)]">
-            <GameConfigForm onClose={() => setIsOpen(false)} />
+            {gameConfig && <GameConfigForm gameConfig={gameConfig} onClose={() => setIsOpen(false)} />}
         </PopoverContent>
     </Popover>;
 }

@@ -55,14 +55,11 @@ class IMode {
 
     /**
      * This function is called to clean up the peer data. It is called for
-     * every peer data in the peer data table. If the peer data was touched
-     * this function should return true.
+     * every peer data in the peer data table.
      *
      * @param peer_data A pointer to the peer data to be cleaned up.
-     * @return true If the peer data was changed
-     * @return false If the peer data was not changed
      */
-    virtual bool cleanup_peer_data(peer_data_t *peer_data) { return false; };
+    virtual void cleanup_peer_data(peer_data_t *peer_data) {};
 
     /**
      * This function is responsible for displaying the current state of the mode.

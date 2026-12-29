@@ -10,8 +10,7 @@ export interface BuzzerDevice {
 
     getDeviceVersion(): number;
 
-    /** undefined if the connection type can not read the config */
-    getGameConfig(): Promise<game_config_t | undefined>;
+    getGameConfig(): Promise<game_config_t>;
 
     getPeers(): Promise<peer_data_t[]>;
 

@@ -21,7 +21,6 @@
 #include <map>
 #include "button.h"
 #include <nvm.h>
-#include "bluetooth.h"
 #include "modes/ModeDefault.h"
 
 #define FASTLED_INTERNAL
@@ -364,8 +363,6 @@ void send_ping(const uint8_t *mac_addr) {
 }
 
 static void cleanup_peer_list() {
-    bool peer_list_updated = false;
-
     unsigned long time = millis();
     {
         bool head = true;
@@ -384,7 +381,6 @@ static void cleanup_peer_list() {
                         log_e("Could not remove " MACSTR ": %s", MAC2STR(peer.peer_addr), esp_err_to_name(ret));
                     }
                     remove_peer_info(peer.peer_addr);
-                    peer_list_updated = true;
                 } else {
                     // log_d("Peer: " MACSTR " last seen %.1fs ago, keeping.", MAC2STR(peer.peer_addr), timeSinceLastSeen / 1000.0f);
                 }
@@ -396,14 +392,8 @@ static void cleanup_peer_list() {
         IMode *mode = get_mode((node_mode_t)i);
         for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
             /* Give each mode a chance to clean up peer state */
-            if (mode->cleanup_peer_data(&peer_data_table[i])) {
-                peer_list_updated = true;
-            }
+            mode->cleanup_peer_data(&peer_data_table[i]);
         }
-    }
-
-    if (peer_list_updated) {
-        bluetooth_notify_peer_list_changed();
     }
 }
 
@@ -703,8 +693,6 @@ static void comm_task(void *pvParameter) {
                                     if (node_info->node_type == NODE_TYPE_CONTROLLER) {
                                         time_of_last_keep_alive_communication = time; // When a controller is present -> prevent sleeping
                                     }
-
-                                    bluetooth_notify_peer_list_changed();
                                 }
                                 break;
 

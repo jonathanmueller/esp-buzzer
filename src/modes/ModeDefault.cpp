@@ -201,14 +201,12 @@ void ModeDefault::display() {
     }
 }
 
-bool ModeDefault::cleanup_peer_data(peer_data_t *peer_data) {
+void ModeDefault::cleanup_peer_data(peer_data_t *peer_data) {
     /* If the peer must be disabled by now, update */
     if (is_buzzing(get_default_state(&peer_data->node_info)) &&
         (peer_data->node_info.mode_specific_state.mode_default.buzzer_active_remaining_ms + peer_data->last_seen) < millis()) {
         peer_data->node_info.current_mode_state.node_state_default = MODE_DEFAULT_STATE_IDLE;
-        return true;
     }
-    return false;
 }
 
 void ModeDefault::update_mode_specific_state(mode_specific_state_t *mode_state) {

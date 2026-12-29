@@ -83,6 +83,35 @@ CRGB get_effective_color(color_t color, uint8_t rgb[3]) {
         return colors[color];
     }
 }
+
+/* The most similar color of the website's color picker */
+const char *get_color_name() {
+    CRGB color      = get_effective_color(buzzer_color, buzzer_color_rgb.raw);
+    uint8_t highest = max(color.r, max(color.g, color.b));
+    uint8_t range   = highest - min(color.r, min(color.g, color.b));
+
+    if (range <= highest / 4) { return "Weiß"; }
+
+    int16_t hue; // [degrees]
+    if (highest == color.r) {
+        hue = 60 * (color.g - color.b) / range;
+    } else if (highest == color.g) {
+        hue = 120 + 60 * (color.b - color.r) / range;
+    } else {
+        hue = 240 + 60 * (color.r - color.g) / range;
+    }
+    if (hue < 0) { hue += 360; }
+
+    if (hue < 10) { return "Rot"; }
+    if (hue < 37) { return "Orange"; }
+    if (hue < 80) { return "Gelb"; }
+    if (hue < 150) { return "Grün"; }
+    if (hue < 195) { return "Türkis"; }
+    if (hue < 260) { return "Blau"; }
+    if (hue < 345) { return "Lila"; }
+    return "Rot";
+}
+
 void led_task(void *param) {
 
     unsigned long time;

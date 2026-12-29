@@ -55,7 +55,7 @@ export type ClientState = {
     type: ConnectionType,
     error: string,
     buzzers: Buzzer[],
-    /** undefined as long as it is unknown, Bluetooth can not read it */
+    /** undefined until a device is connected */
     gameConfig?: GameConfig,
 };
 
@@ -169,7 +169,7 @@ export class BuzzerClient {
                 });
             }
             this.clockOffset = -Infinity;
-            this.setState({ status: "connected", error: "", gameConfig: config && readGameConfig(config) });
+            this.setState({ status: "connected", error: "", gameConfig: readGameConfig(config) });
             this.pollLoop(session, device);
         } catch (e) {
             if (this.session === session) this.lost(e as Error);

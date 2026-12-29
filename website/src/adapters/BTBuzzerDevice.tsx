@@ -1,5 +1,5 @@
 import { Buffer } from 'buffer';
-import { arr_peer_data_t, command_t, peer_data_t, UUID_CHARACTERISTIC_EXEC_COMMAND, UUID_CHARACTERISTIC_PEER_LIST, UUID_CHARACTERISTIC_VERSION, UUID_SERVICE } from "../util";
+import { arr_peer_data_t, command_t, game_config_t, peer_data_t, UUID_CHARACTERISTIC_EXEC_COMMAND, UUID_CHARACTERISTIC_GAME_CONFIG, UUID_CHARACTERISTIC_PEER_LIST, UUID_CHARACTERISTIC_VERSION, UUID_SERVICE } from "../util";
 import BuzzerDevice from "./BuzzerDevice";
 
 const toBuffer = (data: DataView) => Buffer.from(data.buffer, data.byteOffset, data.byteLength);
@@ -11,6 +11,7 @@ export class BTBuzzerDevice implements BuzzerDevice {
 
     peerListCharacteristic?: BluetoothRemoteGATTCharacteristic;
     execCommandCharacteristic?: BluetoothRemoteGATTCharacteristic;
+    gameConfigCharacteristic?: BluetoothRemoteGATTCharacteristic;
 
     constructor(device: BluetoothDevice) {
         this.device = device;
@@ -24,6 +25,7 @@ export class BTBuzzerDevice implements BuzzerDevice {
         const versionCharacteristic = await service.getCharacteristic(UUID_CHARACTERISTIC_VERSION);
         this.peerListCharacteristic = await service.getCharacteristic(UUID_CHARACTERISTIC_PEER_LIST);
         this.execCommandCharacteristic = await service.getCharacteristic(UUID_CHARACTERISTIC_EXEC_COMMAND);
+        this.gameConfigCharacteristic = await service.getCharacteristic(UUID_CHARACTERISTIC_GAME_CONFIG);
 
         this.deviceVersion = (await versionCharacteristic.readValue()).getUint8(0);
     }
@@ -34,7 +36,11 @@ export class BTBuzzerDevice implements BuzzerDevice {
 
     getDeviceVersion(): number { return this.deviceVersion; }
 
-    async getGameConfig(): Promise<undefined> { return undefined; }
+    async getGameConfig(): Promise<game_config_t> {
+        if (!this.gameConfigCharacteristic) { throw new Error("No game config characteristic"); }
+
+        return new game_config_t(toBuffer(await this.gameConfigCharacteristic.readValue()), true);
+    }
 
     async getPeers(): Promise<peer_data_t[]> {
         if (!this.peerListCharacteristic) { throw new Error("No peer list characteristic"); }
