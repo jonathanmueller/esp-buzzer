@@ -1,3 +1,39 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Buttons that fill their container: NextUI shrinks and fades them when pressed or open, which leaves a gap */
+.edge-button[data-pressed=true],
+.edge-button[aria-expanded=true] {
+  transform: none !important;
+  opacity: 1 !important;
+}
+
+.edge-button[data-focus-visible=true] {
+  outline-offset: -3px !important;
+}
+
+.edge-button[aria-expanded=true] {
+  @apply bg-default/40;
+}
+
+/* The outer radius is the radius of the controls (12px) plus the padding (8px), so that the gap is even in the corners */
+.popup {
+  padding: 8px !important;
+  border-radius: 20px !important;
+}
+
+.color-input {
+  appearance: none;
+  padding: 0;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+}
+
+.color-input::-webkit-color-swatch-wrapper {
+  padding: 7px;
+}
+
+.color-input::-webkit-color-swatch {
+  border: 2px solid white;
+  border-radius: 50%;
+}

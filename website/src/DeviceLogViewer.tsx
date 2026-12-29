@@ -1,11 +1,10 @@
 import Ansi from "ansi-to-react";
 import { useEffect, useState } from "react";
-import { DevicePeerListProps } from "./DevicePeerList";
 import { DeviceInfo } from "./util";
 
 const decoder = new TextDecoder();
 
-type DeviceLogViewerProps = DevicePeerListProps & { deviceInfo: DeviceInfo; };
+type DeviceLogViewerProps = { deviceInfo: DeviceInfo; handleError: (e: any) => void; };
 function DeviceLogViewer(props: DeviceLogViewerProps) {
     const { deviceInfo, handleError } = props;
     const { device } = deviceInfo;

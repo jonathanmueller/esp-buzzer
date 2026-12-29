@@ -1,83 +1,32 @@
+import { Spinner } from '@nextui-org/react';
 import classNames from 'classnames';
-import { useCallback, useState } from 'react';
-import BuzzerDevice from './adapters/BuzzerDevice';
-import './App.css';
-import { DevicePeerList } from './DevicePeerList';
-import DeviceSelector from './DeviceSelector';
-import GameBar from './GameBar';
+import { ExclamationTriangleFill } from 'react-bootstrap-icons';
+import { useClient } from './BuzzerClient';
+import BuzzerCard from './BuzzerCard';
+import TopBar from './TopBar';
 
+const isSupported = !!navigator.usb || !!navigator.bluetooth;
 
 function App() {
-  const [error, setError] = useState<Error>();
-  const [device, setDevice] = useState<BuzzerDevice>();
-
-  // const deviceRef = useRef(device);
-  // const [deviceVersion, setDeviceVersion] = useState<number>();
-  const [refreshDevice, setRefreshDevice] = useState({});
-
-  // const [btDevice, setBTDevice] = useState<BluetoothDevice>();
-  // const btDeviceRef = useRef(btDevice);
-
-
-  const handleError = useCallback((e: Error) => {
-    if (e.name === "AbortError") { /* Ignore */ return; }
-
-    // if (e.name === "NetworkError" && e.message.indexOf("Unable to claim interface") !== -1) {
-    //   e = new Error("Device is already connected in another process");
-    // }
-    console.error(e);
-
-    setError(e);
-  }, [setError]);
-
-  const onConnectionStateChanged = useCallback(() => {
-    setRefreshDevice({});
-  }, [setRefreshDevice]);
-
-
-
-  if (!navigator.usb && !navigator.bluetooth) {
-    return <div className='dark:bg-gray-800 px-5'>
-      <div className="mx-auto pt-10 container flex flex-col min-h-screen">
-        <div className="rounded-xl p-5 bg-slate-900 flex w-full flex-wrap md:flex-nowrap gap-4 items-center mb-10">
-          <div className={classNames("connect-icon h-[5rem] my-[-0.5rem] self-center", "bg-red-900")} />
-          <p className='mx-auto text-red-300 text-2xl font-extralight'>Dieser Browser wird leider nicht unterstützt.</p>
-        </div>
-      </div>
-    </div>;
-  }
-
+  const { status, error, buzzers } = useClient();
+  const message = isSupported ? error : "In Chrome oder Edge öffnen";
+  const isLost = status === "lost";
 
   return (
-    <div className='dark:bg-gray-800 px-5'>
-      <div className="mx-auto pt-10 container flex flex-col min-h-screen">
+    <div className="dark:bg-gray-800 px-3 md:px-5">
+      <div className="mx-auto pt-3 md:pt-10 pb-10 container flex flex-col min-h-screen">
+        {isSupported && <TopBar />}
 
-        <div className="rounded-xl p-5 bg-slate-500 dark:bg-slate-900 flex w-full flex-wrap md:flex-nowrap gap-4 items-center mb-10">
-          {/* <div onClick={onClick} className={classNames("connect-icon h-[5rem] my-[-0.5rem] self-center transition hover:scale-110", deviceError && "bg-red-600", !deviceError && deviceInfo.isConnected && "bg-green-600")} /> */}
-
-          <DeviceSelector onSelect={setDevice} onConnectionStateChanged={onConnectionStateChanged} />
-          {device && <>
-            <GameBar device={device} handleError={handleError} />
-          </>}
+        <div role="alert" className="flex items-center justify-center gap-2 min-h-6 my-5 text-red-400 font-bold text-center">
+          {message && <><ExclamationTriangleFill className="shrink-0" />{message}</>}
         </div>
 
-        <div className="text-red-600 font-bold text-center my-5">{error?.message ?? '\u00a0'}</div>
-
-
-        {device && device.isConnected() && <div className="grid grid-cols-12 gap-3 flex-1">
-          <div className="flex-1 col-span-12">
-            <DevicePeerList device={device} handleError={handleError} />
-          </div>
-
-          {/* <div className="col-span-4 overflow-x-auto h-full">
-            <Button onPress={() => device.transferOut(deviceInfo.endpointOut.endpointNumber, new Uint8Array([0xCA, 0xFE])).then(console.log)}>Send Data</Button>
-            <DeviceLogViewer deviceInfo={deviceInfo} handleError={handleError} />
-          </div> */}
-        </div>}
-
-
+        {/* React 18 only passes unknown attributes on as strings */}
+        <main className={classNames("flex flex-wrap justify-center gap-5", isLost && "opacity-35")} {...isLost ? { inert: "" } : {}}>
+          {buzzers.map(buzzer => <BuzzerCard key={buzzer.mac} buzzer={buzzer} />)}
+          {status === "connected" && !buzzers.length && <Spinner size="lg" color="white" label="Buzzer einschalten" className="rounded-large bg-content1 p-8" />}
+        </main>
       </div>
-
     </div>
   );
 }

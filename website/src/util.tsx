@@ -55,14 +55,15 @@ export enum node_state_default_t {
     MODE_DEFAULT_STATE_BUZZER_ACTIVE = 2
 };
 
+/* The firmware swaps Shift and Alt compared to the HID standard (see ModeDefault::onReceiveState) */
 export enum key_modifier_t {
     LEFT_CTRL = (1 << 0),
-    LEFT_SHIFT = (1 << 1),
-    LEFT_ALT = (1 << 2),
+    LEFT_ALT = (1 << 1),
+    LEFT_SHIFT = (1 << 2),
     LEFT_GUI = (1 << 3),
     RIGHT_CTRL = (1 << 4),
-    RIGHT_SHIFT = (1 << 5),
-    RIGHT_ALT = (1 << 6),
+    RIGHT_ALT = (1 << 5),
+    RIGHT_SHIFT = (1 << 6),
     RIGHT_GUI = (1 << 7),
 
     ALL_CTRL = LEFT_CTRL | RIGHT_CTRL,
@@ -151,12 +152,6 @@ export const arr_peer_data_t = new Struct('arr_peer_data_t')
 export type arr_peer_data_t = ExtractType<typeof arr_peer_data_t>;
 
 
-export function uint16_t(value: number) {
-    const buffer = new ArrayBuffer(2);
-    new DataView(buffer).setUint16(0, value, true /* littleEndian */);
-    return buffer;
-}
-
 export type DeviceInfo = {
     device: USBDevice,
     cdcInterface: USBInterface,
@@ -198,13 +193,5 @@ export const USB_CODES = {
 export const INTERFACE_CLASS_CDC = 0x0A; // CDC-Data
 export const INTERFACE_CLASS_VENDOR = 0xFF; // Vendor
 
-export const COLORS = {
-    0: 'red',
-    1: 'yellow',
-    2: 'orange',
-    3: 'green',
-    4: 'teal',
-    5: 'blue',
-    6: 'magenta',
-    7: 'white'
-};
+/* Colors a buzzer can report by index (color_t), 255 means RGB */
+export const LED_COLORS = ['#ff0000', '#ffff00', '#ff4500', '#008000', '#008080', '#000080', '#800080', '#ffffff'];
