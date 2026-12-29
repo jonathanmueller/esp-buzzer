@@ -11,10 +11,14 @@ class ModeDefault : public IMode {
     unsigned long buzzes_forgotten_at = 0; /* Buzzes last seen before this are over */
     unsigned long ignore_buzzes_until = 0; /* Buzzes that were already running when this buzzer was enabled do not disable it */
 
-    unsigned long buzzed_at   = 0;
-    uint8_t sent_buzz_repeats = 0;
+    /* Another task might send the state during a buzz. A new ID with an old time would look like an old buzz,
+     * so write the time first and read it last. */
+    volatile unsigned long buzzed_at = 0;
+    volatile uint16_t last_buzz_id   = 0; /* 0 if there was no buzz yet or if it was rejected */
+    uint8_t sent_buzz_repeats        = 0;
 
     bool isWinner(const uint8_t *mac_addr);
+    bool losesAgainst(const peer_data_t *peer, uint16_t last_buzz_id);
     unsigned long otherBuzzesUntil();
 
   public:

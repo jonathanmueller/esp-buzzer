@@ -33,7 +33,7 @@ class ModeSimonSays : public IMode {
     void remove_unknown_peers();
     bool is_valid_game();
     void reset_game();
-    uint16_t calc_game_config_crc();
+    uint16_t calc_game_crc();
     uint8_t get_sequence(uint16_t segment);
 
     void participants_updated();

@@ -41,20 +41,29 @@ uint16_t pingInterval = DEFAULT_PING_INTERVAL;
 
 peer_data_t peer_data_table[PEER_DATA_TABLE_ENTRIES];
 
+/* What the website does not need to know about a peer, same order as peer_data_table */
+typedef struct {
+    unsigned long last_sent_ping_us;
+    unsigned long last_sent_game_config; /* [ms] */
+    uint8_t sent_game_config_count;
+} peer_private_data_t;
+static peer_private_data_t peer_private_data[PEER_DATA_TABLE_ENTRIES];
+
+static peer_private_data_t *get_private_data(const peer_data_t *peer) {
+    return &peer_private_data[peer - peer_data_table];
+}
+
 static espnow_data_t s_my_broadcast_info = {
     .type    = ESP_DATA_TYPE_JOIN_ANNOUNCEMENT,
+    .version = VERSION_CODE,
     .payload = {
         .node_info = {
-            .version             = VERSION_CODE,
             .color               = COLOR_RED,
             .rgb                 = { 255, 0, 0 },
             .current_state       = STATE_DEFAULT,
             .current_mode        = MODE_DEFAULT,
             .current_mode_state  = { .raw = 0 },
-            .mode_specific_state = {
-                .mode_default    = {},
-                .mode_simon_says = {},
-            },
+            .mode_specific_state = {},
         },
     }
 };
@@ -191,24 +200,23 @@ void update_my_info() {
     unsigned long time = millis();
 
     s_my_broadcast_info.payload.node_info = {
-        .version            = VERSION_CODE,
         .node_type          = has_external_power ? NODE_TYPE_CONTROLLER : NODE_TYPE_BUZZER,
         .battery_percent    = battery_percent_rounded,
-        .battery_voltage    = battery_voltage,
+        .battery_voltage    = (uint16_t)battery_voltage,
         .color              = buzzer_color,
         .rgb                = { buzzer_color_rgb.r, buzzer_color_rgb.g, buzzer_color_rgb.b },
         .key_config         = nvm_data.key_config,
         .current_state      = current_state,
         .current_mode       = nvm_data.mode,
         .current_mode_state = get_current_mode()->getState(),
+        .game_config_crc    = nvm_data.game_config.crc,
     };
 
     get_current_mode()->update_mode_specific_state(&s_my_broadcast_info.payload.node_info.mode_specific_state);
     /* If we're not a controller, the first peer is ourself */
     if (!has_external_power) {
-        peer_data_table[0].last_seen         = time;
-        peer_data_table[0].last_sent_ping_us = micros();
-        peer_data_table[0].node_info         = s_my_broadcast_info.payload.node_info;
+        peer_data_table[0].last_seen = time;
+        peer_data_table[0].node_info = s_my_broadcast_info.payload.node_info;
     }
     xSemaphoreGiveRecursive(s_my_info_mutex);
 }
@@ -282,6 +290,7 @@ static esp_err_t get_or_create_peer_info(const uint8_t *mac_addr, peer_data_t **
     for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
         if (IS_BROADCAST_ADDR(peer_data_table[i].mac_addr)) {
             memset(&peer_data_table[i], 0, sizeof(peer_data_t));
+            memset(&peer_private_data[i], 0, sizeof(peer_private_data_t));
             memcpy(&peer_data_table[i].mac_addr, mac_addr, ESP_NOW_ETH_ALEN);
 
             *data = &(peer_data_table[i]);
@@ -306,9 +315,33 @@ static esp_err_t remove_peer_info(const uint8_t *mac_addr) {
     return ESP_ERR_ESPNOW_NOT_FOUND;
 }
 
+/* Finds a peer that has just sent something, or adds it. Returns NULL if that is not possible. */
+static peer_data_t *update_peer(const uint8_t *mac_addr, uint8_t version) {
+    peer_data_t *peer_data;
+    if (get_or_create_peer_info(mac_addr, &peer_data) != ESP_OK) {
+        log_w("Peer list is full. Ignoring " MACSTR ".", MAC2STR(mac_addr));
+        return NULL;
+    }
+
+    if (!esp_now_is_peer_exist(mac_addr)) {
+        log_v("Adding peer to list (" MACSTR ").", MAC2STR(mac_addr));
+        esp_err_t ret = add_espnow_peer(mac_addr);
+        if (ret != ESP_OK) {
+            log_e("Could not add " MACSTR ": %s", MAC2STR(mac_addr), esp_err_to_name(ret));
+            remove_peer_info(mac_addr);
+            return NULL;
+        }
+    }
+
+    peer_data->last_seen = millis();
+    peer_data->version   = version;
+    return peer_data;
+}
+
 void send_ping(const uint8_t *mac_addr) {
     espnow_data_t ping = {
         .type    = ESP_DATA_TYPE_PING_PONG,
+        .version = VERSION_CODE,
         .payload = {
             .ping_pong = {
                 .stage      = PING_PONG_STAGE_PING,
@@ -320,7 +353,7 @@ void send_ping(const uint8_t *mac_addr) {
 
     peer_data_t *peer_data;
     if (get_peer_info(mac_addr, &peer_data) != ESP_OK) { return; }
-    peer_data->last_sent_ping_us = micros();
+    get_private_data(peer_data)->last_sent_ping_us = micros();
 
     esp_err_t ret = esp_now_send(mac_addr, (const uint8_t *)&ping, sizeof(ping));
     if (ret == ESP_OK) {
@@ -380,6 +413,33 @@ static bool is_my_address(const uint8_t *mac_addr) {
     return memcmp(mac_addr, zero_mac, ESP_NOW_ETH_ALEN) == 0 || memcmp(mac_addr, my_mac_addr, ESP_NOW_ETH_ALEN) == 0;
 }
 
+static void allow_sending_game_config() {
+    for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
+        peer_private_data[i].sent_game_config_count = 0;
+    }
+}
+
+/* The game config of the controller applies to all buzzers, also to those that were turned off or missed the change */
+static void send_game_config_if_different(peer_data_t *peer) {
+    if (!has_external_power || peer->node_info.node_type != NODE_TYPE_BUZZER ||
+        peer->node_info.game_config_crc == nvm_data.game_config.crc) {
+        return;
+    }
+
+    peer_private_data_t *private_data = get_private_data(peer);
+    if (private_data->sent_game_config_count >= GAME_CONFIG_MAX_SENDS ||
+        (private_data->sent_game_config_count > 0 && millis() - private_data->last_sent_game_config < GAME_CONFIG_RESEND_INTERVAL)) {
+        return;
+    }
+    private_data->sent_game_config_count++;
+    private_data->last_sent_game_config = millis();
+
+    log_d("Sending game config to " MACSTR ".", MAC2STR(peer->mac_addr));
+    payload_command_t command = { .command = COMMAND_SET_GAME_CONFIG };
+    command.args.game_config  = nvm_data.game_config;
+    executeCommand(peer->mac_addr, &command, sizeof(command));
+}
+
 boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast) {
     bool is_broadcast = received_as_broadcast || IS_BROADCAST_ADDR(mac_addr);
 
@@ -389,6 +449,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
 
         espnow_data_t relayed_command = {};
         relayed_command.type          = ESP_DATA_TYPE_COMMAND;
+        relayed_command.version       = VERSION_CODE;
 
         if (len > sizeof(relayed_command.payload.command)) {
             log_e("Command too long (%" PRIu32 " bytes)", len);
@@ -444,8 +505,12 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                     return false;
                 } else {
                     log_d("Received game config update.");
-                    nvm_data.game_config = *game_config;
-                    nvm_save();
+                    if (memcmp(&nvm_data.game_config, game_config, sizeof(game_config_t)) != 0) {
+                        nvm_data.game_config = *game_config;
+                        nvm_save();
+                        allow_sending_game_config();
+                    }
+                    send_state_update();
                     return true;
                 }
             }
@@ -547,7 +612,7 @@ static void comm_maintenance() {
                     continue;
                 }
 
-                if (get_peer_info(peer.peer_addr, &peer_data) == ESP_OK && peer_data->valid_version) {
+                if (get_peer_info(peer.peer_addr, &peer_data) == ESP_OK && is_compatible(peer_data)) {
                     send_ping(peer.peer_addr);
                     break;
                 }
@@ -593,6 +658,19 @@ static void comm_task(void *pvParameter) {
                     {
                         espnow_event_recv_cb_t *recv_cb = &evt.info.recv_cb;
                         espnow_data_t *data             = (espnow_data_t *)recv_cb->data;
+
+                        if (data->version != VERSION_CODE) {
+                            log_d("Received data with different version (%d)", data->version);
+                            if (data->type == ESP_DATA_TYPE_JOIN_ANNOUNCEMENT || data->type == ESP_DATA_TYPE_STATE_UPDATE) {
+                                /* The website shows which buzzers have the wrong firmware */
+                                time_of_last_seen_peer = time;
+                                peer_data_t *peer_data = update_peer(recv_cb->mac_addr, data->version);
+                                if (peer_data != NULL) { peer_data->node_info = {}; }
+                            }
+                            free(recv_cb->data);
+                            break;
+                        }
+
                         switch (data->type) {
                             case ESP_DATA_TYPE_JOIN_ANNOUNCEMENT:
                                 /* Give them my info */
@@ -607,33 +685,15 @@ static void comm_task(void *pvParameter) {
 
                                     payload_node_info_t *node_info = &data->payload.node_info;
 
-                                    log_v("Received node state from " MACSTR ": type=%d, color=%d, mode=%d, ss_crc=%04x, battery=%dmV (%d%%)", MAC2STR(recv_cb->mac_addr), node_info->node_type, node_info->color, node_info->current_mode, node_info->mode_specific_state.mode_simon_says.game_config_crc, node_info->battery_voltage, node_info->battery_percent);
+                                    log_v("Received node state from " MACSTR ": type=%d, color=%d, mode=%d, ss_crc=%04x, battery=%dmV (%d%%)", MAC2STR(recv_cb->mac_addr), node_info->node_type, node_info->color, node_info->current_mode, node_info->mode_specific_state.mode_simon_says.game_crc, node_info->battery_voltage, node_info->battery_percent);
 
-                                    peer_data_t *peer_data;
-                                    if (get_or_create_peer_info(recv_cb->mac_addr, &peer_data) != ESP_OK) {
-                                        log_w("Peer list is full. Ignoring " MACSTR ".", MAC2STR(recv_cb->mac_addr));
-                                        break;
-                                    }
-                                    peer_data->last_seen = time;
+                                    boolean notSeenBefore  = !esp_now_is_peer_exist(recv_cb->mac_addr);
+                                    peer_data_t *peer_data = update_peer(recv_cb->mac_addr, data->version);
+                                    if (peer_data == NULL) { break; }
 
-                                    boolean notSeenBefore = !esp_now_is_peer_exist(recv_cb->mac_addr);
-                                    if (notSeenBefore) {
-                                        log_v("Adding peer to list (" MACSTR ").", MAC2STR(recv_cb->mac_addr));
-                                        esp_err_t ret = add_espnow_peer(recv_cb->mac_addr);
-                                        if (ret != ESP_OK) {
-                                            log_e("Could not add " MACSTR ": %s", MAC2STR(recv_cb->mac_addr), esp_err_to_name(ret));
-                                            remove_peer_info(recv_cb->mac_addr);
-                                            break;
-                                        }
-                                    }
-
-                                    peer_data->valid_version = (node_info->version == VERSION_CODE);
-                                    if (peer_data->valid_version) {
-                                        get_current_mode()->onReceiveState(peer_data, node_info);
-                                        memcpy(&peer_data->node_info, node_info, sizeof(payload_node_info_t));
-                                    } else {
-                                        log_d("Received message from peer with invalid version (%d)", node_info->version);
-                                    }
+                                    get_current_mode()->onReceiveState(peer_data, node_info);
+                                    memcpy(&peer_data->node_info, node_info, sizeof(payload_node_info_t));
+                                    send_game_config_if_different(peer_data);
 
                                     if (notSeenBefore) {
                                         /* Ping when we first see them */
@@ -657,14 +717,16 @@ static void comm_task(void *pvParameter) {
 
                                     ping_pong_stage_t stage = data->payload.ping_pong.stage;
                                     peer_data_t *peer_data;
-                                    if (get_peer_info(recv_cb->mac_addr, &peer_data) == ESP_OK && peer_data->valid_version) {
-                                        unsigned long time_us = micros();
+                                    if (get_peer_info(recv_cb->mac_addr, &peer_data) == ESP_OK && is_compatible(peer_data)) {
+                                        unsigned long time_us            = micros();
+                                        unsigned long *last_sent_ping_us = &get_private_data(peer_data)->last_sent_ping_us;
                                         if (stage > PING_PONG_STAGE_PING) {
-                                            peer_data->latency_us = min(65535UL, time_us - peer_data->last_sent_ping_us);
+                                            peer_data->latency_us = min(65535UL, time_us - *last_sent_ping_us);
                                         }
                                         if (stage < PING_PONG_STAGE_DATA2) {
                                             espnow_data_t pong = {
                                                 .type    = ESP_DATA_TYPE_PING_PONG,
+                                                .version = VERSION_CODE,
                                                 .payload = {
                                                     .ping_pong = {
                                                         .stage      = (ping_pong_stage_t)(stage + 1),
@@ -681,7 +743,7 @@ static void comm_task(void *pvParameter) {
                                         }
 
                                         // log_d("%s (stage=%d, latency=%dus, rssi=%ddBm)", (stage % 2) == 0 ? "Ping" : "Pong", stage, data->payload.ping_pong.latency_us, data->payload.ping_pong.rssi);
-                                        peer_data->last_sent_ping_us = time_us;
+                                        *last_sent_ping_us = time_us;
 
                                         if (stage > PING_PONG_STAGE_PONG) {
                                             log_v("Connection info: %2x:%2x:%2x:%2x:%2x:%2x: latency: %dus, rssi=%d", recv_cb->mac_addr[0], recv_cb->mac_addr[1], recv_cb->mac_addr[2], recv_cb->mac_addr[3], recv_cb->mac_addr[4], recv_cb->mac_addr[5], peer_data->latency_us, peer_data->rssi);
@@ -690,7 +752,7 @@ static void comm_task(void *pvParameter) {
                                 }
                                 break;
                             case ESP_DATA_TYPE_COMMAND:
-                                executeCommand(NULL, &data->payload.command, recv_cb->data_len - sizeof(espnow_data_type_t), recv_cb->is_broadcast);
+                                executeCommand(NULL, &data->payload.command, sizeof(payload_command_t), recv_cb->is_broadcast);
                                 break;
                             default:
                                 log_e("Unknown data packet received (type=%d)", data->type);
@@ -733,9 +795,9 @@ static esp_err_t espnow_init(void) {
     if (!has_external_power) {
         /* If we're not a controller, the first peer is ourself */
         memcpy(peer_data_table[0].mac_addr, my_mac_addr, ESP_NOW_ETH_ALEN);
-        peer_data_table[0].latency_us    = 0;
-        peer_data_table[0].rssi          = 0;
-        peer_data_table[0].valid_version = true;
+        peer_data_table[0].latency_us = 0;
+        peer_data_table[0].rssi       = 0;
+        peer_data_table[0].version    = VERSION_CODE;
         update_my_info();
     }
 

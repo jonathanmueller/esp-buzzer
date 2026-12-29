@@ -19,6 +19,7 @@ const RECONNECT_MS = { usb: 1000, bluetooth: 3000 };
 const ROUND_MARGIN_MS = 10000; // A lost report is only repeated with the next idle report
 const SILENT_AFTER_MS = 12000; // Idle buzzers report every 10 s
 
+const isCompatible = (peer: peer_data_t) => peer.version === EXPECTED_DEVICE_VERSION;
 const isBuzzing = (state: number) => state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_ACTIVE || state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_FORCED;
 
 export type Status = "off" | "connecting" | "connected" | "lost";
@@ -89,7 +90,8 @@ export class BuzzerClient {
     private device?: BuzzerDevice;
     private session?: object; // Replaced on every connect, so that older loops notice they are outdated
     private queue: Promise<unknown> = Promise.resolve();
-    private peers = new Map<string, peer_data_t>();
+    private peers = new Map<string, peer_data_t>(); // Without controllers
+    private controllers: Uint8Array[] = [];
     private goals = new Map<string, Goal>();
     private broadcastActive?: boolean;
     private roundEndsAt = 0; // Until then buzzers may be blocked without having been deactivated
@@ -255,9 +257,13 @@ export class BuzzerClient {
 
     private updatePeers(peers: peer_data_t[]) {
         this.peers.clear();
+        this.controllers = [];
         for (const peer of peers) {
             if (isBroadcastMac(peer.mac_addr) || isZeroMac(peer.mac_addr)) continue;
-            if (peer.valid_version && peer.node_info.node_type === node_type_t.NODE_TYPE_CONTROLLER) continue;
+            if (isCompatible(peer) && peer.node_info.node_type === node_type_t.NODE_TYPE_CONTROLLER) {
+                this.controllers.push(peer.mac_addr);
+                continue;
+            }
             this.peers.set(hex(peer.mac_addr, ":"), peer);
             this.clockOffset = Math.max(this.clockOffset, peer.last_seen - performance.now());
 
@@ -276,8 +282,9 @@ export class BuzzerClient {
     }
 
     private toBuzzer(mac: string, peer: peer_data_t, now: number): Buzzer {
-        const { node_info, valid_version } = peer;
-        const playable = valid_version && node_info.current_mode === node_mode_t.MODE_DEFAULT;
+        const { node_info } = peer;
+        const compatible = isCompatible(peer);
+        const playable = compatible && node_info.current_mode === node_mode_t.MODE_DEFAULT;
         const goal = this.goals.get(mac);
         const isDisabled = node_info.current_mode_state === node_state_default_t.MODE_DEFAULT_STATE_DISABLED;
 
@@ -294,7 +301,7 @@ export class BuzzerClient {
             active,
             blocked: playable && (isDisabled || !active),
             buzzing: playable && isBuzzing(node_info.current_mode_state),
-            compatible: valid_version,
+            compatible,
             silent: now - peer.last_seen > SILENT_AFTER_MS,
             rssi: peer.rssi,
             battery: node_info.battery_percent,
@@ -384,7 +391,9 @@ export class BuzzerClient {
     setGameConfig(config: GameConfig) {
         return this.attempt(async () => {
             const bytes = writeGameConfig(config);
-            for (const mac of [CONNECTED_DEVICE_MAC, ...this.state.buzzers.map(b => b.mac)]) {
+            /* Controllers first, because they correct buzzers with a different config */
+            const buzzers = this.state.buzzers.filter(b => b.compatible).map(b => b.mac);
+            for (const mac of [...this.controllers, CONNECTED_DEVICE_MAC, ...buzzers]) {
                 await this.send(mac, command_t.COMMAND_SET_GAME_CONFIG, bytes);
             }
             const device = this.device;

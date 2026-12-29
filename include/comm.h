@@ -53,7 +53,7 @@ enum espnow_data_type_t : uint8_t {
     ESP_DATA_TYPE_JOIN_ANNOUNCEMENT, /* payload type: payload_node_info_t */
     ESP_DATA_TYPE_STATE_UPDATE,      /* payload type: payload_node_info_t */
     ESP_DATA_TYPE_PING_PONG,         /* payload type: payload_ping_pong_t */
-    ESP_DATA_TYPE_COMMAND,
+    ESP_DATA_TYPE_COMMAND,           /* payload type: payload_command_t */
     ESP_DATA_TYPE_MAX
 };
 
@@ -67,13 +67,16 @@ typedef struct {
     uint8_t scan_code;
 } __attribute__((packed)) key_config_t;
 
-typedef struct {
+/* Only the part of the current mode is valid */
+typedef union {
     struct {
         uint32_t buzzer_active_remaining_ms;
+        uint16_t last_buzz_id;       /* Random for every buzz, 0: no buzz yet or rejected. Without a controller, the lower one wins. */
+        uint16_t ms_since_last_buzz; /* 65535: that long ago or longer */
     } __attribute__((packed)) mode_default;
     struct {
         uint16_t seed;
-        uint16_t game_config_crc;
+        uint16_t game_crc; /* Participants and their seeds */
         uint16_t current_sequence_length;
         uint16_t current_sequence_correct;
         unsigned long time_since_state_change;
@@ -81,30 +84,33 @@ typedef struct {
 } __attribute__((packed)) mode_specific_state_t;
 
 typedef struct {
-    uint8_t version; /* Must match CONFIG_VERSION */
     node_type_t node_type;
     uint8_t battery_percent;
-    uint32_t battery_voltage;
+    uint16_t battery_voltage; /* [mV] */
     color_t color;
     uint8_t rgb[3];
     key_config_t key_config;
     node_state_t current_state;
     node_mode_t current_mode;
     node_mode_state_t current_mode_state;
+    uint16_t game_config_crc; /* Tells the controller who has a different game config */
     mode_specific_state_t mode_specific_state;
 } __attribute__((packed)) payload_node_info_t;
 
 typedef uint8_t mac_addr_t[ESP_NOW_ETH_ALEN];
 
 typedef struct {
-    mac_addr_t mac_addr;             // The peer's MAC address
-    unsigned long last_seen;         // The last millis() that we received a (non-ping) packet from this peer
-    unsigned long last_sent_ping_us; // Last micros() that we sent a ping to this peer
-    uint16_t latency_us;             // The RTT latency in us
-    int8_t rssi;                     // The RSSI
-    boolean valid_version;           // Whether or not the peer has a valid version (i.e. communication is possible)
-    payload_node_info_t node_info;   // The peer's last known node info (i.e. state)
+    mac_addr_t mac_addr;           // The peer's MAC address
+    unsigned long last_seen;       // The last millis() that we received a (non-ping) packet from this peer
+    uint16_t latency_us;           // The RTT latency in us
+    int8_t rssi;                   // The RSSI
+    uint8_t version;               // The peer's VERSION_CODE
+    payload_node_info_t node_info; // The peer's last known node info (i.e. state), all zeros if the version is different
 } __attribute__((packed)) peer_data_t;
+
+/* The website reads these structs as well (util.tsx). Increment VERSION_CODE when changing them. */
+static_assert(sizeof(payload_node_info_t) == 27);
+static_assert(sizeof(peer_data_t) == 41);
 
 #define BLE_ATT_MTU        517 // 3 bytes header + 514 bytes payload
 #define BLE_ATT_VALUE_MAX  512 // Maximum length of an attribute value (Bluetooth spec)
@@ -115,9 +121,13 @@ typedef struct {
 extern peer_data_t peer_data_table[PEER_DATA_TABLE_ENTRIES];
 extern mac_addr_t my_mac_addr;
 
+inline bool is_compatible(const peer_data_t *peer) {
+    return peer->version == VERSION_CODE;
+}
+
 inline bool is_controller(const peer_data_t *peer) {
     return memcmp(peer->mac_addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) != 0 && /* Unused entry */
-           peer->valid_version && peer->node_info.node_type == NODE_TYPE_CONTROLLER;
+           is_compatible(peer) && peer->node_info.node_type == NODE_TYPE_CONTROLLER;
 }
 
 enum ping_pong_stage_t : uint8_t {
@@ -173,7 +183,10 @@ typedef union {
 
 /* User defined field of ESPNOW data in this example. */
 typedef struct {
+    /* Other firmware versions read these two as well, so they must stay in front */
     espnow_data_type_t type;
+    uint8_t version; /* Must match VERSION_CODE */
+
     espnow_data_payload_t payload;
 } __attribute__((packed)) espnow_data_t;
 

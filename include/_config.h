@@ -43,7 +43,8 @@
 #define BUZZER_ACTIVE_TIME                 5000
 #define BUZZER_DISABLED_TIME               3000
 #define BUZZ_REPEAT_DELAYS                 { 10, 30 } // [ms] after the buzz, in case the first broadcast gets lost
-#define BUZZ_DUPLICATE_TIME                50         // [ms] The controller handles the copies of a buzz only once
+#define BUZZ_MAX_AGE                       1000       // [ms] The controller does not type the key of older buzzes anymore
+#define BUZZ_REJECT_INTERVAL               50         // [ms] The controller answers the copies of a rejected buzz only once
 #define BUZZ_CONFLICT_MARGIN               50         // [ms] In the last moments of a buzz, another one is not a conflict: the next buzzer might already be enabled again
 
 // Simon Says
@@ -53,13 +54,15 @@
 #define SIMON_SAYS_RESULT_DURATION         1000
 
 // Comm
-#define VERSION_CODE                       0x15      // Increment in case of breaking struct changes in communication
+#define VERSION_CODE                       0x16      // Increment in case of breaking struct changes in communication
 #define SECONDS_TO_REMEMBER_PEERS          30
 #define ACCOUNCEMENT_INTERVAL_SECONDS      10
 #define ACCOUNCEMENT_INTERVAL_WHILE_ACTIVE 200       // [ms]
 #define SHUTDOWN_TIME_NO_BUZZING_SECONDS   (60 * 20) // 20 minutes without buzzing, even when others are around -> shut down
 #define SHUTDOWN_TIME_NO_COMMS_SECONDS     (60 * 5)  // 5 minutes without another nearby buzzer -> shutdown
 #define DEFAULT_PING_INTERVAL              10000     // Ping interval
+#define GAME_CONFIG_RESEND_INTERVAL        2000      // [ms] The controller sends its game config to buzzers with a different one ...
+#define GAME_CONFIG_MAX_SENDS              5         // ... at most this often. Otherwise two controllers would overwrite each other's config forever.
 #define BLUETOOTH_AUTO_DISABLE_TIME        30000     // [ms]
 
 // Task priorities

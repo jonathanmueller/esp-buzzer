@@ -27,7 +27,7 @@ void ModeSimonSays::setup() {
     this->participants_updated();
     this->my_seed                  = (uint16_t)(esp_random() % 0xFFFF);
     this->show_error_until         = 0;
-    this->game_crc                 = this->calc_game_config_crc();
+    this->game_crc                 = this->calc_game_crc();
     this->current_sequence_length  = 0;
     this->current_sequence_correct = 0;
 }
@@ -103,7 +103,7 @@ void ModeSimonSays::remove_peer(mac_addr_t mac_addr) {
 void ModeSimonSays::update_mode_specific_state(mode_specific_state_t *mode_state) {
     mode_state->mode_simon_says = {
         .seed                     = this->my_seed,
-        .game_config_crc          = this->game_crc,
+        .game_crc                 = this->game_crc,
         .current_sequence_length  = this->current_sequence_length,
         .current_sequence_correct = this->current_sequence_correct
     };
@@ -392,14 +392,14 @@ void ModeSimonSays::onReceiveState(peer_data_t *previous_state, payload_node_inf
     log_v("MY: state=%s, seq: %d, correct: %d", MODE_NAMES[this->getState<node_state_simon_says_t>()], this->current_sequence_length, this->current_sequence_correct);
     log_v("");
 
-    uint16_t new_crc = this->calc_game_config_crc();
+    uint16_t new_crc = this->calc_game_crc();
     if (this->game_crc != new_crc) {
         this->game_crc = new_crc;
         schedule_state_update();
     }
 }
 
-uint16_t ModeSimonSays::calc_game_config_crc() {
+uint16_t ModeSimonSays::calc_game_crc() {
     uint16_t crc = 0;
 
     /* CRC Input: Number of participants */
@@ -417,7 +417,7 @@ uint16_t ModeSimonSays::calc_game_config_crc() {
 
         peer_data_t *peer_data;
         esp_err_t ret = get_peer_info(this->game_participants[i], &peer_data);
-        if (ret == ESP_OK) {
+        if (ret == ESP_OK && peer_data->node_info.current_mode == MODE_SIMON_SAYS) {
             /* CRC Input: Participant's seed */
             crc = esp_rom_crc16_be(crc, (const uint8_t *)&peer_data->node_info.mode_specific_state.mode_simon_says.seed, sizeof(uint16_t));
         }
@@ -439,7 +439,7 @@ bool ModeSimonSays::is_valid_game() {
         peer_data_t *peer_data;
         esp_err_t ret = get_peer_info(this->game_participants[i], &peer_data);
         if (ret == ESP_OK) {
-            if (peer_data->node_info.mode_specific_state.mode_simon_says.game_config_crc != this->game_crc) {
+            if (peer_data->node_info.mode_specific_state.mode_simon_says.game_crc != this->game_crc) {
                 return false;
             }
         } else {

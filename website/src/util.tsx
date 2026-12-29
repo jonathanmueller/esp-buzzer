@@ -1,8 +1,8 @@
 import Struct, { ExtractType, typed } from "typed-struct";
 export const BROADCAST_MAC = new Uint8Array([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
 
-export const EXPECTED_DEVICE_VERSION = 0x15;
-export const PEER_DATA_TABLE_ENTRIES = 10;
+export const EXPECTED_DEVICE_VERSION = 0x16;
+export const PEER_DATA_TABLE_ENTRIES = 12;
 
 export const UUID_SERVICE = "20d86bb5-f515-4671-8a88-32fddb20920c";
 export const UUID_CHARACTERISTIC_VERSION = "4d3c98dc-2970-496a-bc20-c1295abc9730";
@@ -56,15 +56,15 @@ export enum node_state_default_t {
     MODE_DEFAULT_STATE_BUZZER_FORCED = 3
 };
 
-/* The firmware swaps Shift and Alt compared to the HID standard (see ModeDefault::onReceiveState) */
+/* Same bits as in the HID standard */
 export enum key_modifier_t {
     LEFT_CTRL = (1 << 0),
-    LEFT_ALT = (1 << 1),
-    LEFT_SHIFT = (1 << 2),
+    LEFT_SHIFT = (1 << 1),
+    LEFT_ALT = (1 << 2),
     LEFT_GUI = (1 << 3),
     RIGHT_CTRL = (1 << 4),
-    RIGHT_ALT = (1 << 5),
-    RIGHT_SHIFT = (1 << 6),
+    RIGHT_SHIFT = (1 << 5),
+    RIGHT_ALT = (1 << 6),
     RIGHT_GUI = (1 << 7),
 
     ALL_CTRL = LEFT_CTRL | RIGHT_CTRL,
@@ -86,35 +86,29 @@ export type key_config_t = ExtractType<typeof key_config_t>;
 
 export const mode_default_specific_state_t = new Struct('mode_default_specific_state_t')
     .UInt32LE('buzzer_active_remaining_ms')
+    .UInt16LE('last_buzz_id')
+    .UInt16LE('ms_since_last_buzz')
     .compile();
 export type mode_default_specific_state_t = ExtractType<typeof mode_default_specific_state_t>;
 
-export const mode_simon_says_specific_state_t = new Struct('mode_simon_says_specific_state_t')
-    .UInt16LE('seed')
-    .UInt16LE('game_config_crc')
-    .UInt16LE('current_sequence_length')
-    .UInt16LE('current_sequence_correct')
-    .UInt32LE('time_since_state_change')
-    .compile();
-export type mode_simon_says_specific_state_t = ExtractType<typeof mode_simon_says_specific_state_t>;
-
+/* A union in the firmware: only valid if current_mode is MODE_DEFAULT, Simon Says needs all 12 bytes */
 export const mode_specific_state_t = new Struct('mode_specific_state_t')
     .Struct('mode_default', mode_default_specific_state_t)
-    .Struct('mode_simon_says', mode_simon_says_specific_state_t)
+    .UInt8Array('unused', 4)
     .compile();
 export type mode_specific_state_t = ExtractType<typeof mode_specific_state_t>;
 
 export const node_info_t = new Struct('node_info_t')
-    .UInt8('version')
     .UInt8('node_type', typed<node_type_t>())
     .UInt8('battery_percent')
-    .UInt32LE('battery_voltage')
+    .UInt16LE('battery_voltage')
     .UInt8('color')
     .UInt8Array('rgb', 3)
     .Struct('key_config', key_config_t)
     .UInt8('current_state', typed<node_state_t>())
     .UInt8('current_mode', typed<node_mode_t>())
     .UInt8('current_mode_state')
+    .UInt16LE('game_config_crc')
     .Struct('mode_specific_state', mode_specific_state_t)
     .compile();
 export type node_info_t = ExtractType<typeof node_info_t>;
@@ -122,10 +116,9 @@ export type node_info_t = ExtractType<typeof node_info_t>;
 export const peer_data_t = new Struct('peer_data_t')
     .UInt8Array('mac_addr', 6)
     .UInt32LE('last_seen')
-    .UInt32LE('last_sent_ping_us')
     .UInt16LE('latency_us')
     .Int8('rssi')
-    .Boolean8('valid_version')
+    .UInt8('version')
     .Struct('node_info', node_info_t)
     .compile();
 export type peer_data_t = ExtractType<typeof peer_data_t>;
