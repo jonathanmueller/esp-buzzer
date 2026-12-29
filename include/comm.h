@@ -115,6 +115,11 @@ typedef struct {
 extern peer_data_t peer_data_table[PEER_DATA_TABLE_ENTRIES];
 extern mac_addr_t my_mac_addr;
 
+inline bool is_controller(const peer_data_t *peer) {
+    return memcmp(peer->mac_addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) != 0 && /* Unused entry */
+           peer->valid_version && peer->node_info.node_type == NODE_TYPE_CONTROLLER;
+}
+
 enum ping_pong_stage_t : uint8_t {
     PING_PONG_STAGE_PING,
     PING_PONG_STAGE_PONG,
@@ -182,6 +187,7 @@ void comm_setup();
 void update_my_info();
 
 void send_state_update();
+void send_last_state_to_controllers();
 void schedule_state_update();
 void send_scheduled_state_update();
 

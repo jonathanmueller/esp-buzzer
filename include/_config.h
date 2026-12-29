@@ -42,7 +42,9 @@
 // Game
 #define BUZZER_ACTIVE_TIME                 5000
 #define BUZZER_DISABLED_TIME               3000
-#define BUZZ_CONFLICT_MARGIN               50 // [ms] In the last moments of a buzz, another one is not a conflict: the next buzzer might already be enabled again
+#define BUZZ_REPEAT_DELAYS                 { 10, 30 } // [ms] after the buzz, in case the first broadcast gets lost
+#define BUZZ_DUPLICATE_TIME                50         // [ms] The controller handles the copies of a buzz only once
+#define BUZZ_CONFLICT_MARGIN               50         // [ms] In the last moments of a buzz, another one is not a conflict: the next buzzer might already be enabled again
 
 // Simon Says
 #define SIMON_SAYS_INITIAL_DELAY           1000

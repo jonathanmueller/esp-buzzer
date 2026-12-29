@@ -27,11 +27,11 @@
 #define FASTLED_INTERNAL
 #include <FastLED.h>
 
-#define ESPNOW_MAXDELAY         512
-#define ESPNOW_QUEUE_SIZE       10
+#define ESPNOW_QUEUE_SIZE       32
 #define IS_BROADCAST_ADDR(addr) ((addr != nullptr) && (memcmp(addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) == 0))
 
 static QueueHandle_t s_comm_queue;
+static volatile uint32_t dropped_events = 0; /* Logging takes too long for the WiFi task, so the comm task does it */
 
 uint8_t comm_task_started  = false;
 mac_addr_t s_broadcast_mac = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
@@ -129,11 +129,13 @@ static void espnow_send_cb(const esp_now_send_info_t *tx_info, esp_now_send_stat
         return;
     }
 
+    if (status == ESP_NOW_SEND_SUCCESS) { return; }
+
     evt.id = ESPNOW_SEND_CB;
     memcpy(send_cb->mac_addr, mac_addr, ESP_NOW_ETH_ALEN);
     send_cb->status = status;
-    if (xQueueSend(s_comm_queue, &evt, ESPNOW_MAXDELAY) != pdTRUE) {
-        log_w("Send send queue fail");
+    if (xQueueSend(s_comm_queue, &evt, 0) != pdTRUE) {
+        dropped_events = dropped_events + 1;
     }
 }
 
@@ -157,8 +159,8 @@ static void espnow_recv_cb(const esp_now_recv_info_t *esp_now_info, const uint8_
     }
     memcpy(recv_cb->data, data, len);
     recv_cb->data_len = len;
-    if (xQueueSend(s_comm_queue, &evt, ESPNOW_MAXDELAY) != pdTRUE) {
-        log_w("Receive queue full. Dropping message.");
+    if (xQueueSend(s_comm_queue, &evt, 0) != pdTRUE) {
+        dropped_events = dropped_events + 1;
         free(recv_cb->data);
     }
 }
@@ -202,6 +204,18 @@ void send_state_update() {
         log_v("Broadcasting node information.");
     } else {
         log_e("Send error: %s", esp_err_to_name(ret));
+    }
+}
+
+/* Sends the last state update again. Unlike a broadcast, the radio repeats it until it is acknowledged. */
+void send_last_state_to_controllers() {
+    for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
+        if (!is_controller(&peer_data_table[i])) { continue; }
+
+        esp_err_t ret = esp_now_send(peer_data_table[i].mac_addr, (const uint8_t *)&s_my_broadcast_info, sizeof(s_my_broadcast_info));
+        if (ret != ESP_OK) {
+            log_e("Send error: %s", esp_err_to_name(ret));
+        }
     }
 }
 
@@ -488,16 +502,19 @@ static void comm_task(void *pvParameter) {
     while (true) {
         newQueueEntry      = xQueueReceive(s_comm_queue, &evt, 500 / portTICK_PERIOD_MS);
         unsigned long time = millis();
+
+        static uint32_t logged_dropped_events = 0;
+        if (dropped_events != logged_dropped_events) {
+            logged_dropped_events = dropped_events;
+            log_w("Queue full. Dropped %" PRIu32 " events since the start.", logged_dropped_events);
+        }
+
         if (newQueueEntry == pdTRUE) {
             switch (evt.id) {
                 case ESPNOW_SEND_CB:
                     {
                         espnow_event_send_cb_t *send_cb = &evt.info.send_cb;
-                        if (send_cb->status == ESP_NOW_SEND_FAIL) {
-                            log_e("Data send to " MACSTR " failed.", MAC2STR(send_cb->mac_addr));
-                        } else {
-                            log_v("Data send to " MACSTR " successful.", MAC2STR(send_cb->mac_addr));
-                        }
+                        log_e("Data send to " MACSTR " failed.", MAC2STR(send_cb->mac_addr));
                         break;
                     }
                 case ESPNOW_RECV_CB:

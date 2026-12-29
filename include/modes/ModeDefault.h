@@ -11,6 +11,9 @@ class ModeDefault : public IMode {
     unsigned long buzzes_forgotten_at = 0; /* Buzzes last seen before this are over */
     unsigned long ignore_buzzes_until = 0; /* Buzzes that were already running when this buzzer was enabled do not disable it */
 
+    unsigned long buzzed_at   = 0;
+    uint8_t sent_buzz_repeats = 0;
+
     bool isWinner(const uint8_t *mac_addr);
     unsigned long otherBuzzesUntil();
 

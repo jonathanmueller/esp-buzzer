@@ -5,6 +5,10 @@
 #include "battery.h"
 
 static CEveryNMillis buzzStateUpdate(ACCOUNCEMENT_INTERVAL_WHILE_ACTIVE);
+static const uint8_t buzz_repeat_delays[] = BUZZ_REPEAT_DELAYS;
+
+/* When the controller last typed the key of a peer or rejected it, same order as peer_data_table */
+static unsigned long buzz_handled_at[PEER_DATA_TABLE_ENTRIES] = { 0 };
 
 bool lastPushedBuzzerButton = false; /* Whether or not the buzzer button was pushed last loop iteration */
 
@@ -24,11 +28,7 @@ static node_state_default_t get_default_state(const payload_node_info_t *node_in
 
 static bool is_controller_present() {
     for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
-        const peer_data_t *peer = &peer_data_table[i];
-        if (memcmp(peer->mac_addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) != 0 &&
-            peer->valid_version && peer->node_info.node_type == NODE_TYPE_CONTROLLER) {
-            return true;
-        }
+        if (is_controller(&peer_data_table[i])) { return true; }
     }
     return false;
 }
@@ -82,7 +82,9 @@ void ModeDefault::onReceiveState(peer_data_t *previous_state, payload_node_info_
 
     node_state_default_t own_state  = this->getState<node_state_default_t>();
     node_state_default_t peer_state = get_default_state(received_state);
-    bool is_new_buzz                = is_buzzing(peer_state) && peer_state != get_default_state(&previous_state->node_info);
+    unsigned long *handled_at       = &buzz_handled_at[previous_state - peer_data_table];
+    bool is_duplicate               = time - *handled_at < BUZZ_DUPLICATE_TIME;
+    bool is_new_buzz                = is_buzzing(peer_state) && !is_duplicate && peer_state != get_default_state(&previous_state->node_info);
     uint32_t remaining              = received_state->mode_specific_state.mode_default.buzzer_active_remaining_ms;
     bool only_one_may_buzz          = !nvm_data.game_config.can_buzz_while_other_is_active;
 
@@ -97,7 +99,10 @@ void ModeDefault::onReceiveState(peer_data_t *previous_state, payload_node_info_
         bool is_winner  = this->isWinner(previous_state->mac_addr);
 
         if (!is_winner && this->winner_until > time + BUZZ_CONFLICT_MARGIN) {
-            send_reject(previous_state->mac_addr, this->winner_until - time);
+            if (!is_duplicate) {
+                send_reject(previous_state->mac_addr, this->winner_until - time);
+                *handled_at = millis();
+            }
             /* This ends up in the peer list */
             received_state->current_mode_state.node_state_default = MODE_DEFAULT_STATE_DISABLED;
             return;
@@ -110,7 +115,10 @@ void ModeDefault::onReceiveState(peer_data_t *previous_state, payload_node_info_
     }
 
 #ifdef CONFIG_TINYUSB_ENABLED
-    if (is_new_buzz) { type_key(&received_state->key_config); }
+    if (is_new_buzz) {
+        type_key(&received_state->key_config);
+        *handled_at = millis();
+    }
 #endif
 
     if (is_buzzing(own_state)) {
@@ -215,8 +223,14 @@ void ModeDefault::setActive(bool active) {
 void ModeDefault::loop() {
     unsigned long time = millis();
 
-    if (is_buzzing(this->getState<node_state_default_t>()) && buzzStateUpdate) {
-        send_state_update();
+    if (is_buzzing(this->getState<node_state_default_t>())) {
+        if (this->sent_buzz_repeats < sizeof(buzz_repeat_delays) &&
+            millis() - this->buzzed_at >= buzz_repeat_delays[this->sent_buzz_repeats]) {
+            this->sent_buzz_repeats++;
+            send_state_update();
+        } else if (buzzStateUpdate) {
+            send_state_update();
+        }
     }
 
     static CEveryNMillis debounceBuzzerButton(50);
@@ -254,12 +268,16 @@ void ModeDefault::loop() {
 }
 
 void ModeDefault::buzz(bool forced) {
-    log_i("BUZZ! Sending state update");
-
-    this->buzzer_active_until = millis() + nvm_data.game_config.buzzer_active_time;
+    this->buzzed_at           = millis();
+    this->sent_buzz_repeats   = 0;
+    this->buzzer_active_until = this->buzzed_at + nvm_data.game_config.buzzer_active_time;
     this->setState(forced ? MODE_DEFAULT_STATE_BUZZER_FORCED : MODE_DEFAULT_STATE_BUZZER_ACTIVE);
     send_state_update();
+    send_last_state_to_controllers();
     buzzStateUpdate.reset();
+
+    /* Logging might block, so send first */
+    log_i("BUZZ!");
 
     /* This is notable! Reset shutdown timer */
     reset_shutdown_timer();
