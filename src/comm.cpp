@@ -31,9 +31,9 @@
 #define IS_BROADCAST_ADDR(addr) ((addr != nullptr) && (memcmp(addr, s_broadcast_mac, ESP_NOW_ETH_ALEN) == 0))
 
 static QueueHandle_t s_comm_queue;
+static SemaphoreHandle_t s_my_info_mutex; /* Several tasks send the own state. The last one sent must be the newest. */
 static volatile uint32_t dropped_events = 0; /* Logging takes too long for the WiFi task, so the comm task does it */
 
-uint8_t comm_task_started  = false;
 mac_addr_t s_broadcast_mac = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 mac_addr_t my_mac_addr     = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
@@ -81,6 +81,7 @@ static esp_err_t add_espnow_peer(const uint8_t *mac) {
 typedef enum {
     ESPNOW_SEND_CB,
     ESPNOW_RECV_CB,
+    ESPNOW_COMMAND,
 } espnow_event_id_t;
 
 typedef struct {
@@ -95,9 +96,17 @@ typedef struct {
     int data_len;
 } espnow_event_recv_cb_t;
 
+/* Command from USB or Bluetooth */
+typedef struct {
+    mac_addr_t mac_addr;
+    payload_command_t command;
+    uint32_t len;
+} espnow_event_command_t;
+
 typedef union {
     espnow_event_send_cb_t send_cb;
     espnow_event_recv_cb_t recv_cb;
+    espnow_event_command_t command;
 } espnow_event_info_t;
 
 /* When ESPNOW sending or receiving callback function is called, post event to ESPNOW task. */
@@ -156,6 +165,21 @@ static void espnow_recv_cb(const esp_now_recv_info_t *esp_now_info, const uint8_
     }
 }
 
+bool queue_command(const uint8_t *mac_addr, const payload_command_t *command, uint32_t len) {
+    if (s_comm_queue == NULL || len > sizeof(payload_command_t)) { return false; }
+
+    espnow_event_t evt = { .id = ESPNOW_COMMAND };
+    memcpy(evt.info.command.mac_addr, mac_addr, ESP_NOW_ETH_ALEN);
+    memcpy(&evt.info.command.command, command, len);
+    evt.info.command.len = len;
+
+    if (xQueueSend(s_comm_queue, &evt, 0) != pdTRUE) {
+        dropped_events = dropped_events + 1;
+        return false;
+    }
+    return true;
+}
+
 void reset_shutdown_timer() {
     unsigned long time                    = millis();
     time_of_last_keep_alive_communication = time;
@@ -163,6 +187,7 @@ void reset_shutdown_timer() {
 }
 
 void update_my_info() {
+    xSemaphoreTakeRecursive(s_my_info_mutex, portMAX_DELAY);
     unsigned long time = millis();
 
     s_my_broadcast_info.payload.node_info = {
@@ -179,18 +204,21 @@ void update_my_info() {
     };
 
     get_current_mode()->update_mode_specific_state(&s_my_broadcast_info.payload.node_info.mode_specific_state);
-    /* If we're not a controller, the first peer is ourself, otherwise, return */
-    if (has_external_power) { return; }
-
-    peer_data_table[0].last_seen         = time;
-    peer_data_table[0].last_sent_ping_us = micros();
-    peer_data_table[0].node_info         = s_my_broadcast_info.payload.node_info;
+    /* If we're not a controller, the first peer is ourself */
+    if (!has_external_power) {
+        peer_data_table[0].last_seen         = time;
+        peer_data_table[0].last_sent_ping_us = micros();
+        peer_data_table[0].node_info         = s_my_broadcast_info.payload.node_info;
+    }
+    xSemaphoreGiveRecursive(s_my_info_mutex);
 }
 
 void send_state_update() {
+    xSemaphoreTakeRecursive(s_my_info_mutex, portMAX_DELAY);
     update_my_info();
-
     esp_err_t ret = esp_now_send(s_broadcast_mac, (const uint8_t *)&s_my_broadcast_info, sizeof(s_my_broadcast_info));
+    xSemaphoreGiveRecursive(s_my_info_mutex);
+
     if (ret == ESP_OK) {
         log_v("Broadcasting node information.");
     } else {
@@ -200,6 +228,7 @@ void send_state_update() {
 
 /* Sends the last state update again. Unlike a broadcast, the radio repeats it until it is acknowledged. */
 void send_last_state_to_controllers() {
+    xSemaphoreTakeRecursive(s_my_info_mutex, portMAX_DELAY);
     for (uint8_t i = 0; i < PEER_DATA_TABLE_ENTRIES; i++) {
         if (!is_controller(&peer_data_table[i])) { continue; }
 
@@ -208,6 +237,7 @@ void send_last_state_to_controllers() {
             log_e("Send error: %s", esp_err_to_name(ret));
         }
     }
+    xSemaphoreGiveRecursive(s_my_info_mutex);
 }
 
 static bool scheduled_state_update = false;
@@ -300,9 +330,7 @@ void send_ping(const uint8_t *mac_addr) {
     }
 }
 
-void cleanup_peer_list() {
-    if (!comm_task_started) { return; }
-
+static void cleanup_peer_list() {
     bool peer_list_updated = false;
 
     unsigned long time = millis();
@@ -318,7 +346,10 @@ void cleanup_peer_list() {
                 unsigned long timeSinceLastSeen = time - peer_data->last_seen;
                 if (timeSinceLastSeen > SECONDS_TO_REMEMBER_PEERS * 1000) {
                     log_d("Removing peer " MACSTR ", last seen %.1fs ago.", MAC2STR(peer.peer_addr), timeSinceLastSeen / 1000.0f);
-                    ESP_ERROR_CHECK(esp_now_del_peer(peer.peer_addr));
+                    esp_err_t ret = esp_now_del_peer(peer.peer_addr);
+                    if (ret != ESP_OK) {
+                        log_e("Could not remove " MACSTR ": %s", MAC2STR(peer.peer_addr), esp_err_to_name(ret));
+                    }
                     remove_peer_info(peer.peer_addr);
                     peer_list_updated = true;
                 } else {
@@ -336,12 +367,6 @@ void cleanup_peer_list() {
                 peer_list_updated = true;
             }
         }
-    }
-
-    {
-        esp_now_peer_num_t peer_num;
-        ESP_ERROR_CHECK(esp_now_get_peer_num(&peer_num));
-        log_v("Number of known peers is now: %d", peer_num.total_num - 1);
     }
 
     if (peer_list_updated) {
@@ -489,6 +514,53 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
     return false;
 }
 
+static void comm_maintenance() {
+    unsigned long time = millis();
+
+    EVERY_N_SECONDS(1) { cleanup_peer_list(); }
+
+    EVERY_N_SECONDS(ACCOUNCEMENT_INTERVAL_SECONDS) { send_state_update(); }
+
+    if (!has_external_power) {
+        /* Check for ">" in both of these time delta checks, otherwise an integer underflow will occur */
+        if ((time > time_of_last_keep_alive_communication) && (time - time_of_last_keep_alive_communication > (SHUTDOWN_TIME_NO_BUZZING_SECONDS * 1000))) {
+            log_i("Nobody pushing any buttons. Shutting down...");
+            FastLED.setBrightness(10);
+            shutdown(true);
+        } else if ((time > time_of_last_seen_peer) && (time - time_of_last_seen_peer > (SHUTDOWN_TIME_NO_COMMS_SECONDS * 1000))) {
+            log_i("No other buzzer near me. Shutting down...");
+            FastLED.setBrightness(10);
+            shutdown(true);
+        }
+    }
+
+    EVERY_N_MILLIS_I(peerPing, pingInterval) {
+        if (pingInterval != 0) {
+            static uint8_t peerToPing = 0;
+            bool head                 = true;
+            esp_now_peer_info_t peer;
+            peer_data_t *peer_data;
+            uint8_t i = 0;
+            while (esp_now_fetch_peer(head, &peer) == ESP_OK) {
+                head = false;
+                if (i++ < peerToPing) {
+                    continue;
+                }
+
+                if (get_peer_info(peer.peer_addr, &peer_data) == ESP_OK && peer_data->valid_version) {
+                    send_ping(peer.peer_addr);
+                    break;
+                }
+            }
+            peerToPing++;
+            if (esp_now_fetch_peer(head, &peer) != ESP_OK) {
+                peerToPing = 0;
+            }
+        }
+    }
+    peerPing.setPeriod(pingInterval);
+}
+
 static void comm_task(void *pvParameter) {
     espnow_event_t evt;
     BaseType_t newQueueEntry;
@@ -498,8 +570,6 @@ static void comm_task(void *pvParameter) {
     s_my_broadcast_info.type = ESP_DATA_TYPE_JOIN_ANNOUNCEMENT;
     send_state_update();
     s_my_broadcast_info.type = ESP_DATA_TYPE_STATE_UPDATE;
-
-    comm_task_started = true;
 
     while (true) {
         newQueueEntry      = xQueueReceive(s_comm_queue, &evt, 500 / portTICK_PERIOD_MS);
@@ -630,55 +700,16 @@ static void comm_task(void *pvParameter) {
                         free(recv_cb->data);
                         break;
                     }
+                case ESPNOW_COMMAND:
+                    executeCommand(evt.info.command.mac_addr, &evt.info.command.command, evt.info.command.len);
+                    break;
                 default:
                     log_e("Callback type error: %d", evt.id);
                     break;
             }
-        } else {
-            /* No queue entry this time -> timeout */
-            EVERY_N_SECONDS(5) { cleanup_peer_list(); }
-
-            EVERY_N_SECONDS(ACCOUNCEMENT_INTERVAL_SECONDS) { send_state_update(); }
-
-            if (!has_external_power) {
-                /* Check for ">" in both of these time delta checks, otherwise an integer underflow will occur */
-                if ((time > time_of_last_keep_alive_communication) && (time - time_of_last_keep_alive_communication > (SHUTDOWN_TIME_NO_BUZZING_SECONDS * 1000))) {
-                    log_i("Nobody pushing any buttons. Shutting down...");
-                    FastLED.setBrightness(10);
-                    shutdown(true);
-                } else if ((time > time_of_last_seen_peer) && (time - time_of_last_seen_peer > (SHUTDOWN_TIME_NO_COMMS_SECONDS * 1000))) {
-                    log_i("No other buzzer near me. Shutting down...");
-                    FastLED.setBrightness(10);
-                    shutdown(true);
-                }
-            }
-
-            EVERY_N_MILLIS_I(peerPing, pingInterval) {
-                if (pingInterval != 0) {
-                    static uint8_t peerToPing = 0;
-                    bool head                 = true;
-                    esp_now_peer_info_t peer;
-                    peer_data_t *peer_data;
-                    uint8_t i = 0;
-                    while (esp_now_fetch_peer(head, &peer) == ESP_OK) {
-                        head = false;
-                        if (i++ < peerToPing) {
-                            continue;
-                        }
-
-                        if (get_peer_info(peer.peer_addr, &peer_data) == ESP_OK && peer_data->valid_version) {
-                            send_ping(peer.peer_addr);
-                            break;
-                        }
-                    }
-                    peerToPing++;
-                    if (esp_now_fetch_peer(head, &peer) != ESP_OK) {
-                        peerToPing = 0;
-                    }
-                }
-            }
-            peerPing.setPeriod(pingInterval);
         }
+
+        comm_maintenance();
     }
 
     vTaskDelete(NULL);
@@ -687,8 +718,9 @@ static void comm_task(void *pvParameter) {
 static esp_err_t espnow_init(void) {
     esp_base_mac_addr_get(my_mac_addr);
 
-    s_comm_queue = xQueueCreate(ESPNOW_QUEUE_SIZE, sizeof(espnow_event_t));
-    if (s_comm_queue == NULL) {
+    s_my_info_mutex = xSemaphoreCreateRecursiveMutex();
+    s_comm_queue    = xQueueCreate(ESPNOW_QUEUE_SIZE, sizeof(espnow_event_t));
+    if (s_my_info_mutex == NULL || s_comm_queue == NULL) {
         log_e("Create mutex fail");
         return ESP_FAIL;
     }

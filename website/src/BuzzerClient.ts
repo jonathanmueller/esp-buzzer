@@ -388,7 +388,13 @@ export class BuzzerClient {
                 await this.send(mac, command_t.COMMAND_SET_GAME_CONFIG, bytes);
             }
             const device = this.device;
-            const saved = device && await this.exclusive(() => device.getGameConfig());
+            const read = () => this.exclusive(async () => device?.getGameConfig());
+            const isApplied = (saved: game_config_t) => writeGameConfig(readGameConfig(saved)).every((byte, i) => byte === bytes[i]);
+            let saved = await read();
+            for (let tries = 0; tries < 10 && saved && !isApplied(saved); tries++) {
+                await sleep(20);
+                saved = await read();
+            }
             this.setState({ gameConfig: saved ? readGameConfig(saved) : config });
         });
     }

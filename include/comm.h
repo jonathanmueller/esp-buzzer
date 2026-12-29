@@ -182,7 +182,6 @@ extern "C" {
 #endif
 
 esp_err_t get_peer_info(const uint8_t *mac_addr, peer_data_t **data);
-void cleanup_peer_list();
 void comm_setup();
 void update_my_info();
 
@@ -192,6 +191,8 @@ void schedule_state_update();
 void send_scheduled_state_update();
 
 void reset_shutdown_timer();
+/* Lets the comm task execute a command. For all other tasks, so that only the comm task changes the state. */
+bool queue_command(const uint8_t *mac_addr, const payload_command_t *command, uint32_t len);
 /* received_as_broadcast: the command came in by radio and was sent to all nodes */
 boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast = false);
 

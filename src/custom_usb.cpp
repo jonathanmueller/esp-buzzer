@@ -204,7 +204,7 @@ bool vendorRequestCallback(uint8_t rhport, uint8_t requestStage, arduino_usb_con
                             } else if (requestStage == CONTROL_STAGE_ACK) {
                                 result = true;
 
-                                executeCommand(s_broadcast_mac, &game_config_command, sizeof(payload_command_t));
+                                queue_command(s_broadcast_mac, &game_config_command, sizeof(payload_command_t));
 
                             } else {
                                 result = true;
@@ -226,11 +226,15 @@ bool vendorRequestCallback(uint8_t rhport, uint8_t requestStage, arduino_usb_con
                 }
 
                 log_v("sending %d byte response", sizeof(peer_data_t));
-                cleanup_peer_list();
+
+                // The response is sent in several packets, meanwhile the original might change
+                static peer_data_t peer_data_copy[PEER_DATA_TABLE_ENTRIES];
+                memcpy(peer_data_copy, peer_data_table, sizeof(peer_data_table));
+
                 if (request->wLength == sizeof(peer_data_t)) {
-                    result = Vendor.sendResponse(rhport, request, &peer_data_table[request->wIndex], sizeof(peer_data_t));
-                } else if (request->wLength == sizeof(peer_data_table)) {
-                    result = Vendor.sendResponse(rhport, request, &peer_data_table, sizeof(peer_data_table));
+                    result = Vendor.sendResponse(rhport, request, &peer_data_copy[request->wIndex], sizeof(peer_data_t));
+                } else if (request->wLength == sizeof(peer_data_copy)) {
+                    result = Vendor.sendResponse(rhport, request, peer_data_copy, sizeof(peer_data_copy));
                 }
                 break;
             case USB_REQUEST_VENDOR_DEVICE_SEND_COMMAND:
@@ -249,7 +253,7 @@ bool vendorRequestCallback(uint8_t rhport, uint8_t requestStage, arduino_usb_con
                     memset(&command_to_send, 0, sizeof(command_to_send)); // Arguments might be missing
                     result = Vendor.sendResponse(rhport, request, &command_to_send, request->wLength);
                 } else if (requestStage == CONTROL_STAGE_ACK) {
-                    executeCommand(command_to_send.dst_mac_addr, &command_to_send.command, request->wLength - sizeof(command_to_send.dst_mac_addr));
+                    queue_command(command_to_send.dst_mac_addr, &command_to_send.command, request->wLength - sizeof(command_to_send.dst_mac_addr));
                 }
 
                 break;

@@ -53,7 +53,7 @@ static void onExecCommand(BLECharacteristic &characteristic, const BLEConnInfo &
 
     if (data != nullptr && len > sizeof(value.dst_mac_addr) && len <= sizeof(value)) {
         memcpy(&value, data, len);
-        executeCommand(value.dst_mac_addr, &value.command, len - sizeof(value.dst_mac_addr));
+        queue_command(value.dst_mac_addr, &value.command, len - sizeof(value.dst_mac_addr));
     }
 }
 
