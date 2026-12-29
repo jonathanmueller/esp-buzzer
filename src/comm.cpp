@@ -38,6 +38,8 @@ mac_addr_t my_mac_addr     = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
 uint16_t pingInterval = DEFAULT_PING_INTERVAL;
 
+volatile unsigned long time_of_last_state_update = 0;
+
 peer_data_t peer_data_table[PEER_DATA_TABLE_ENTRIES];
 
 /* What the website does not need to know about a peer, same order as peer_data_table */
@@ -225,6 +227,7 @@ void send_state_update() {
     update_my_info();
     esp_err_t ret = esp_now_send(s_broadcast_mac, (const uint8_t *)&s_my_broadcast_info, sizeof(s_my_broadcast_info));
     xSemaphoreGiveRecursive(s_my_info_mutex);
+    time_of_last_state_update = millis();
 
     if (ret == ESP_OK) {
         log_v("Broadcasting node information.");
@@ -430,7 +433,7 @@ static void send_game_config_if_different(peer_data_t *peer) {
     executeCommand(peer->mac_addr, &command, sizeof(command));
 }
 
-boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast) {
+boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, const uint8_t *sender, bool received_as_broadcast) {
     bool is_broadcast = received_as_broadcast || IS_BROADCAST_ADDR(mac_addr);
 
     if (mac_addr != NULL && !is_my_address(mac_addr)) {
@@ -449,7 +452,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
 
         esp_err_t ret = esp_now_send(mac_addr, (uint8_t *)&relayed_command, sizeof(relayed_command));
         if (ret == ESP_OK) {
-            log_d("Relaying command...");
+            log_v("Relaying command...");
         } else {
             log_e("Send error: %s", esp_err_to_name(ret));
         }
@@ -562,6 +565,9 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
             log_d("Received shutdown command.");
             shutdown(true);
             return true;
+        case COMMAND_SHOW_DEBUG_LOG:
+            request_debug_log(sender);
+            return true;
         default:
             log_d("Unknown command received (id=%d)", command->command);
             break;
@@ -671,7 +677,8 @@ static void comm_task(void *pvParameter) {
                                 /* Intentional fallthrough */
                             case ESP_DATA_TYPE_STATE_UPDATE:
                                 {
-                                    time_of_last_seen_peer = time;
+                                    time_of_last_seen_peer    = time;
+                                    time_of_last_state_update = time;
 
                                     payload_node_info_t *node_info = &data->payload.node_info;
 
@@ -740,7 +747,10 @@ static void comm_task(void *pvParameter) {
                                 }
                                 break;
                             case ESP_DATA_TYPE_COMMAND:
-                                executeCommand(NULL, &data->payload.command, sizeof(payload_command_t), recv_cb->is_broadcast);
+                                executeCommand(NULL, &data->payload.command, sizeof(payload_command_t), recv_cb->mac_addr, recv_cb->is_broadcast);
+                                break;
+                            case ESP_DATA_TYPE_DEBUG_LOG:
+                                receive_debug_log(recv_cb->mac_addr, recv_cb->data, recv_cb->data_len);
                                 break;
                             default:
                                 log_e("Unknown data packet received (type=%d)", data->type);

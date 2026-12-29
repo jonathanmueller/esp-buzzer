@@ -65,7 +65,18 @@
 #define GAME_CONFIG_MAX_SENDS              5         // ... at most this often. Otherwise two controllers would overwrite each other's config forever.
 #define BLUETOOTH_AUTO_DISABLE_TIME        30000     // [ms]
 
+// Debug
+#define DEBUG_LOG_BUFFER_SIZE              4096      // [bytes] about 40 lines
+#define DEBUG_CPU_LOAD_INTERVAL            10000     // [ms]
+#define DEBUG_WEBSITE_CPU_LOAD_INTERVAL    2000      // [ms] while the website shows the log
+#define DEBUG_WEBSITE_TIMEOUT              10000     // [ms] The website asks for the log every 3 s as long as it shows it
+#define DEBUG_WEBSITE_BUFFER_SIZE          8192      // [bytes] What all devices have sent until the website reads it
+#define DEBUG_LOG_SEND_INTERVAL            1000      // [ms] Buzzers collect their lines to save radio time ...
+#define DEBUG_LOG_SEND_INTERVAL_BACKLOG    100       // [ms] ... unless there are more than fit into one packet
+#define DEBUG_LOG_SEND_PAUSE               50        // [ms] Wait this long after a state update, because others might follow
+
 // Task priorities
+#define TASK_PRIO_LOG                      1 // Same as loop()
 #define TASK_PRIO_LED                      2
 #define TASK_PRIO_COMM                     3
 

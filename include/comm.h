@@ -47,6 +47,7 @@
 #define ESPNOW_WIFI_IF   WIFI_IF_STA
 
 extern uint16_t pingInterval;
+extern volatile unsigned long time_of_last_state_update; /* Own or received */
 extern uint8_t s_broadcast_mac[6];
 
 enum espnow_data_type_t : uint8_t {
@@ -54,6 +55,7 @@ enum espnow_data_type_t : uint8_t {
     ESP_DATA_TYPE_STATE_UPDATE,      /* payload type: payload_node_info_t */
     ESP_DATA_TYPE_PING_PONG,         /* payload type: payload_ping_pong_t */
     ESP_DATA_TYPE_COMMAND,           /* payload type: payload_command_t */
+    ESP_DATA_TYPE_DEBUG_LOG,         /* debug_log_packet_t */
     ESP_DATA_TYPE_MAX
 };
 
@@ -155,6 +157,7 @@ enum command_t : uint8_t {
     COMMAND_RESET             = 0x40,
     COMMAND_SHUTDOWN          = 0x50,
     COMMAND_SET_MODE          = 0x60,
+    COMMAND_SHOW_DEBUG_LOG    = 0x70, /* The website repeats it as long as it shows the log */
 };
 
 typedef struct {
@@ -190,6 +193,17 @@ typedef struct {
     espnow_data_payload_t payload;
 } __attribute__((packed)) espnow_data_t;
 
+/* Starts like espnow_data_t, but only as much text is sent as there is */
+typedef struct {
+    espnow_data_type_t type;
+    uint8_t version;
+
+    uint8_t sequence; /* Increases with every packet, so a gap means lost lines */
+    uint32_t time;    /* millis() of the sender, same clock as in the lines */
+    char text[ESP_NOW_MAX_DATA_LEN - 7];
+} __attribute__((packed)) debug_log_packet_t;
+static_assert(sizeof(debug_log_packet_t) == ESP_NOW_MAX_DATA_LEN);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -206,8 +220,9 @@ void send_scheduled_state_update();
 void reset_shutdown_timer();
 /* Lets the comm task execute a command. For all other tasks, so that only the comm task changes the state. */
 bool queue_command(const uint8_t *mac_addr, const payload_command_t *command, uint32_t len);
-/* received_as_broadcast: the command came in by radio and was sent to all nodes */
-boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, bool received_as_broadcast = false);
+/* sender: who sent the command by radio, NULL if it came from USB or Bluetooth
+ * received_as_broadcast: the command came in by radio and was sent to all nodes */
+boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t len, const uint8_t *sender = NULL, bool received_as_broadcast = false);
 
 #ifdef __cplusplus
 }

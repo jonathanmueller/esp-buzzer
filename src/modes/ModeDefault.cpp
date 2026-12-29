@@ -152,7 +152,9 @@ void ModeDefault::onReceiveState(peer_data_t *previous_state, payload_node_info_
         if (only_one_may_buzz) {
             this->buzzer_disabled_until = time + remaining;
             this->setState(MODE_DEFAULT_STATE_DISABLED);
-            log_d("Received buzz from other node. Disabling for %" PRIu32 "ms", remaining);
+            if (is_new_buzz || own_state != MODE_DEFAULT_STATE_DISABLED) {
+                log_d("Received buzz from other node. Disabling for %" PRIu32 "ms", remaining);
+            }
         }
     }
 }
@@ -285,8 +287,7 @@ void ModeDefault::buzz(bool forced) {
     send_last_state_to_controllers();
     buzzStateUpdate.reset();
 
-    /* Logging might block, so send first */
-    log_i("BUZZ!");
+    log_d("BUZZ!");
 
     /* This is notable! Reset shutdown timer */
     reset_shutdown_timer();

@@ -125,7 +125,7 @@ uint8_t ModeSimonSays::get_sequence(uint16_t segment) {
     return ret;
 }
 void ModeSimonSays::reset_game() {
-    log_e("Reset game");
+    log_d("Reset game");
     this->setState(MODE_SIMON_SAYS_STATE_IDLE);
     this->time_when_state_started = millis();
     this->setup();

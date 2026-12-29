@@ -1,5 +1,5 @@
 import { Buffer } from "buffer";
-import { arr_peer_data_t, command_t, game_config_t, INTERFACE_CLASS_VENDOR, peer_data_t, PEER_DATA_TABLE_ENTRIES, usb_request_t } from "../util";
+import { arr_peer_data_t, command_t, DEBUG_LOG_CHUNK_SIZE, game_config_t, INTERFACE_CLASS_VENDOR, peer_data_t, PEER_DATA_TABLE_ENTRIES, usb_request_t } from "../util";
 import BuzzerDevice from "./BuzzerDevice";
 
 export class USBBuzzerDevice implements BuzzerDevice {
@@ -40,6 +40,10 @@ export class USBBuzzerDevice implements BuzzerDevice {
 
     async getPeers(): Promise<peer_data_t[]> {
         return new arr_peer_data_t(await this.read(usb_request_t.USB_REQUEST_VENDOR_DEVICE_NETWORK_INFO, 0, peer_data_t.baseSize * PEER_DATA_TABLE_ENTRIES)).peer_data_t;
+    }
+
+    getDebugLog(): Promise<Buffer> {
+        return this.read(usb_request_t.USB_REQUEST_VENDOR_DEVICE_DEBUG_LOG, 0, DEBUG_LOG_CHUNK_SIZE);
     }
 
     async sendCommand(mac_addr: Uint8Array, command: command_t, args: Iterable<number> = []): Promise<void> {

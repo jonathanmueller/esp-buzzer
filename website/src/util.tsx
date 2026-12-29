@@ -9,6 +9,10 @@ export const UUID_CHARACTERISTIC_VERSION = "4d3c98dc-2970-496a-bc20-c1295abc9730
 export const UUID_CHARACTERISTIC_EXEC_COMMAND = "d384392d-e53e-4c21-a598-f7bf8ccfcb66";
 export const UUID_CHARACTERISTIC_PEER_LIST = "f7551fb0-05c3-4dff-a944-4980f40779e1";
 export const UUID_CHARACTERISTIC_GAME_CONFIG = "8058af4e-3603-49ca-8cb2-ac95255d2220";
+export const UUID_CHARACTERISTIC_DEBUG_LOG = "e745aefa-9a3a-4c0d-91e9-3938323c7a74";
+
+/* 1 byte whether there is more, then any number of debug_log_entry_t with their text */
+export const DEBUG_LOG_CHUNK_SIZE = 512;
 
 export function isBroadcastMac(mac_addr: Uint8Array) {
     return mac_addr.every(x => x === 0xFF);
@@ -30,6 +34,7 @@ export enum usb_request_t {
     USB_REQUEST_VENDOR_DEVICE_CONFIG = 0x10,
     USB_REQUEST_VENDOR_DEVICE_NETWORK_INFO = 0x20,
     USB_REQUEST_VENDOR_DEVICE_SEND_COMMAND = 0x30,
+    USB_REQUEST_VENDOR_DEVICE_DEBUG_LOG = 0x40,
 }
 
 export enum command_t {
@@ -43,6 +48,7 @@ export enum command_t {
     COMMAND_RESET = 0x40,
     COMMAND_SHUTDOWN = 0x50,
     COMMAND_SET_MODE = 0x60,
+    COMMAND_SHOW_DEBUG_LOG = 0x70,
 };
 
 export enum node_mode_t {
@@ -124,6 +130,16 @@ export const peer_data_t = new Struct('peer_data_t')
     .compile();
 export type peer_data_t = ExtractType<typeof peer_data_t>;
 
+/* The text comes right after it */
+export const debug_log_entry_t = new Struct('debug_log_entry_t')
+    .UInt8Array('mac_addr', 6)
+    .UInt32LE('age_ms')     // How long ago the text was received
+    .UInt8('sequence')      // Increases with every entry of a device, so a gap means lost lines
+    .UInt32LE('time')       // Clock of the device when it sent the text, same as in the lines
+    .UInt8('text_len')
+    .compile();
+export type debug_log_entry_t = ExtractType<typeof debug_log_entry_t>;
+
 export enum led_effect_t {
     EFFECT_NONE,            // Only increase brightness
     EFFECT_FLASH_WHITE,     // Flash with a bright white light
@@ -145,19 +161,6 @@ export const arr_peer_data_t = new Struct('arr_peer_data_t')
     .StructArray('peer_data_t', peer_data_t)
     .compile();
 export type arr_peer_data_t = ExtractType<typeof arr_peer_data_t>;
-
-
-export type DeviceInfo = {
-    device: USBDevice,
-    cdcInterface: USBInterface,
-    serialPort?: SerialPort,
-    vendorInterface: USBInterface,
-    endpointIn: USBEndpoint,
-    endpointOut: USBEndpoint,
-};
-
-export type UnconnectedDeviceInfo = Partial<DeviceInfo> & { isConnected: false; };
-export type ConnectedDeviceInfo = DeviceInfo & { isConnected: true; };
 
 export const USB_CODES = {
     classes: {

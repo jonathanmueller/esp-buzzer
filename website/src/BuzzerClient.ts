@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import BTBuzzerDevice from "./adapters/BTBuzzerDevice";
 import BuzzerDevice, { ConnectionType } from "./adapters/BuzzerDevice";
 import USBBuzzerDevice from "./adapters/USBBuzzerDevice";
+import { debugLog } from "./DebugLog";
 import { BROADCAST_MAC, command_t, EXPECTED_DEVICE_VERSION, game_config_t, isBroadcastMac, isZeroMac, key_config_t, LED_COLORS, led_effect_t, node_mode_t, node_state_default_t, node_type_t, peer_data_t, UUID_SERVICE } from "./util";
 
 const USB_VENDOR_ID = 0xcafe;
@@ -18,6 +19,7 @@ const RESEND_SLOW_MS = 1000;
 const RECONNECT_MS = { usb: 1000, bluetooth: 3000 };
 const ROUND_MARGIN_MS = 10000; // A lost report is only repeated with the next idle report
 const SILENT_AFTER_MS = 12000; // Idle buzzers report every 10 s
+const REQUEST_DEBUG_LOG_MS = 3000; // The devices stop sending their log 10 s after the last request
 
 const isCompatible = (peer: peer_data_t) => peer.version === EXPECTED_DEVICE_VERSION;
 const isBuzzing = (state: number) => state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_ACTIVE || state === node_state_default_t.MODE_DEFAULT_STATE_BUZZER_FORCED;
@@ -96,6 +98,7 @@ export class BuzzerClient {
     private broadcastActive?: boolean;
     private roundEndsAt = 0; // Until then buzzers may be blocked without having been deactivated
     private clockOffset = -Infinity; // Newest report time of the device minus local time
+    private debugLogRequestedAt = -Infinity;
 
     subscribe = (listener: () => void) => {
         this.listeners.add(listener);
@@ -150,6 +153,8 @@ export class BuzzerClient {
         const retry = this.state.status === "lost";
         const session = this.session = {};
         this.device = device;
+        this.debugLogRequestedAt = -Infinity;
+        if (!retry) debugLog.reset();
         this.setState(retry ? {} : { status: "connecting", type: device.type, error: "", buzzers: [], gameConfig: undefined });
         try {
             await device.connect();
@@ -245,6 +250,7 @@ export class BuzzerClient {
                 if (this.session !== session) return;
                 this.updatePeers(peers);
                 await this.pursueGoals();
+                await this.readDebugLog(device);
                 failures = 0;
             } catch (e) {
                 if (this.session !== session) return;
@@ -252,6 +258,21 @@ export class BuzzerClient {
             }
             const pending = this.broadcastActive !== undefined || this.state.buzzers.some(b => b.playable && this.goals.get(b.mac)?.done === false);
             await sleep(pending ? POLL_PENDING_MS : POLL_MS);
+        }
+    }
+
+    /** The devices only write a detailed log as long as it is requested regularly. */
+    private async readDebugLog(device: BuzzerDevice) {
+        if (!debugLog.getState().isOpen) {
+            this.debugLogRequestedAt = -Infinity;
+            return;
+        }
+        if (performance.now() - this.debugLogRequestedAt >= REQUEST_DEBUG_LOG_MS) {
+            this.debugLogRequestedAt = performance.now();
+            await this.send(BROADCAST_MAC, command_t.COMMAND_SHOW_DEBUG_LOG);
+        }
+        for (let hasMore = true; hasMore && debugLog.getState().isOpen;) {
+            hasMore = debugLog.addChunk(await this.exclusive(() => device.getDebugLog()));
         }
     }
 

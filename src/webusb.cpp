@@ -61,8 +61,9 @@ char const *string_desc_arr[] = {
     "BuzzerController Keyboard"   // 6: Keyboard Interface
 };
 
-// Windows remembers the driver per product id, so keep this constant
-#define MY_USB_PID 0x401F
+// Windows remembers the drivers per product id, so change it together with the interfaces
+// and in boards/buzzer_controller.json
+#define MY_USB_PID 0x4020
 
 //--------------------------------------------------------------------+
 // Device Descriptors
@@ -220,7 +221,7 @@ https://developers.google.com/web/fundamentals/native-hardware/build-for-webusb/
 
 #define BOS_TOTAL_LEN     (TUD_BOS_DESC_LEN + TUD_BOS_WEBUSB_DESC_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
 
-#define MS_OS_20_DESC_LEN 338
+#define MS_OS_20_DESC_LEN 178
 
 // BOS Descriptor is required for webUSB
 uint8_t const desc_bos[] = {
@@ -245,24 +246,7 @@ uint8_t const desc_ms_os_20[] = {
     // Configuration subset header: length, type, configuration index, reserved, configuration total length
     U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_CONFIGURATION), 0, 0, U16_TO_U8S_LE(MS_OS_20_DESC_LEN - 0x0A),
 
-    // Function Subset header: length, type, first interface, reserved, subset length
-    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION), ITF_NUM_CDC, 0, U16_TO_U8S_LE(0x08 + 0x14 + 0x84),
-
-    // MS OS 2.0 Compatible ID descriptor: length, type, compatible ID, sub compatible ID
-    U16_TO_U8S_LE(0x0014), U16_TO_U8S_LE(MS_OS_20_FEATURE_COMPATBLE_ID), 'W', 'I', 'N', 'U', 'S', 'B', 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // sub-compatible
-
-    // MS OS 2.0 Registry property descriptor: length, type
-    U16_TO_U8S_LE(0x0084), U16_TO_U8S_LE(MS_OS_20_FEATURE_REG_PROPERTY),
-    U16_TO_U8S_LE(0x0007), U16_TO_U8S_LE(0x002A), // wPropertyDataType, wPropertyNameLength and PropertyName "DeviceInterfaceGUIDs\0" in UTF-16
-    'D', 0x00, 'e', 0x00, 'v', 0x00, 'i', 0x00, 'c', 0x00, 'e', 0x00, 'I', 0x00, 'n', 0x00, 't', 0x00, 'e', 0x00,
-    'r', 0x00, 'f', 0x00, 'a', 0x00, 'c', 0x00, 'e', 0x00, 'G', 0x00, 'U', 0x00, 'I', 0x00, 'D', 0x00, 's', 0x00, 0x00, 0x00,
-    U16_TO_U8S_LE(0x0050),                        // wPropertyDataLength
-    // bPropertyData: {B1FC47C0-2DF5-4430-A108-AAF746B2A996}
-    '{', 0x00, 'B', 0x00, '1', 0x00, 'F', 0x00, 'C', 0x00, '4', 0x00, '7', 0x00, 'C', 0x00, '0', 0x00, '-', 0x00,
-    '2', 0x00, 'D', 0x00, 'F', 0x00, '5', 0x00, '-', 0x00, '4', 0x00, '4', 0x00, '3', 0x00, '0', 0x00, '-', 0x00,
-    'A', 0x00, '1', 0x00, '0', 0x00, '8', 0x00, '-', 0x00, 'A', 0x00, 'A', 0x00, 'F', 0x00, '7', 0x00, '4', 0x00,
-    '6', 0x00, 'B', 0x00, '2', 0x00, 'A', 0x00, '9', 0x00, '9', 0x00, '6', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
+    // Only for the website. Without an entry, the CDC interface gets the default driver and with it a COM port.
 
     // Function Subset header: length, type, first interface, reserved, subset length
     U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION), ITF_NUM_VENDOR, 0, U16_TO_U8S_LE(0x08 + 0x14 + 0x84),

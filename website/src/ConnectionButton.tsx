@@ -1,8 +1,9 @@
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@nextui-org/react";
 import classNames from "classnames";
 import { useState } from "react";
-import { ChevronDown } from "react-bootstrap-icons";
+import { Check2, ChevronDown } from "react-bootstrap-icons";
 import { client, Status, useClient } from "./BuzzerClient";
+import { debugLog, useDebugLog } from "./DebugLog";
 
 const DOT: Record<Status, string> = {
     off: "bg-default-400",
@@ -13,6 +14,7 @@ const DOT: Record<Status, string> = {
 
 function ConnectionButton({ className }: { className?: string; }) {
     const { status, type } = useClient();
+    const { isOpen: isDebugOpen } = useDebugLog();
     const [isOpen, setIsOpen] = useState(false);
 
     const label: Record<Status, string> = {
@@ -22,10 +24,11 @@ function ConnectionButton({ className }: { className?: string; }) {
         lost: "Verbindung unterbrochen",
     };
 
-    const item = (text: string, action: () => void, isDisabled = false) => <Button disableRipple
+    const item = (text: string, action: () => void, isDisabled = false, isChecked = false) => <Button disableRipple
         variant="light"
         className="w-full justify-start"
         isDisabled={isDisabled}
+        endContent={isChecked && <Check2 className="ml-auto" />}
         onPress={() => { setIsOpen(false); action(); }}
     >{text}</Button>;
 
@@ -42,7 +45,10 @@ function ConnectionButton({ className }: { className?: string; }) {
                     {item("Über USB", () => client.open("usb"), !navigator.usb)}
                     {item("Über Bluetooth", () => client.open("bluetooth"), !navigator.bluetooth)}
                 </>
-                : item("Trennen", () => client.disconnect())}
+                : <>
+                    {status !== "connecting" && item("Debug", () => debugLog.setOpen(!isDebugOpen), false, isDebugOpen)}
+                    {item("Trennen", () => client.disconnect())}
+                </>}
         </PopoverContent>
     </Popover>;
 }

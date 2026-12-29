@@ -101,14 +101,6 @@ static void usbCdcLineCodingEvent(void *arg, esp_event_base_t event_base, int32_
     }
 }
 
-static void usbCdcRxData(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
-    arduino_usb_cdc_event_data_t *data = (arduino_usb_cdc_event_data_t *)event_data;
-    log_d("USB CDC RX %d bytes:", data->rx.len);
-    while (usb_cdc.available()) {
-        usb_cdc.read();
-    }
-}
-
 static void vendorDataCallback(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
     arduino_usb_vendor_event_data_t *data = (arduino_usb_vendor_event_data_t *)event_data;
     log_d("WebUSB RX %d bytes", data->data.len);
@@ -125,6 +117,7 @@ enum USB_REQUEST_VENDOR_DEVICE : uint8_t {
     USB_REQUEST_VENDOR_DEVICE_CONFIG       = 0x10,
     USB_REQUEST_VENDOR_DEVICE_NETWORK_INFO = 0x20,
     USB_REQUEST_VENDOR_DEVICE_SEND_COMMAND = 0x30,
+    USB_REQUEST_VENDOR_DEVICE_DEBUG_LOG    = 0x40,
 };
 
 static const char *strRequestDirections[] = { "OUT", "IN" };
@@ -257,6 +250,14 @@ bool vendorRequestCallback(uint8_t rhport, uint8_t requestStage, arduino_usb_con
                 }
 
                 break;
+            case USB_REQUEST_VENDOR_DEVICE_DEBUG_LOG:
+                if (request->bmRequestDirection == REQUEST_DIRECTION_OUT) { break; }
+                if (requestStage != CONTROL_STAGE_SETUP) { return true; }
+
+                static uint8_t debug_log[DEBUG_LOG_CHUNK_SIZE];
+                if (request->wLength != sizeof(debug_log)) { break; }
+                result = Vendor.sendResponse(rhport, request, debug_log, read_debug_log(debug_log, sizeof(debug_log)));
+                break;
             default:
                 result = false;
                 break;
@@ -341,12 +342,11 @@ void usb_setup_task(void *arg) {
         // return;
     }
 
-    log_i("Setting up USB. Switching log output...");
+    log_i("Setting up USB...");
 
     usb_cdc.enableReboot(true);
     usb_cdc.onEvent(ARDUINO_USB_CDC_LINE_STATE_EVENT, usbCdcLineStateEvent);
     // usb_cdc.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, usbCdcLineCodingEvent);
-    usb_cdc.onEvent(ARDUINO_USB_CDC_RX_EVENT, usbCdcRxData);
 
     Vendor.onEvent(ARDUINO_USB_VENDOR_DATA_EVENT, vendorDataCallback);
     Vendor.onRequest(vendorRequestCallback);

@@ -17,6 +17,8 @@
 #define UUID_CHARACTERISTIC_PEER_LIST    "f7551fb0-05c3-4dff-a944-4980f40779e1"
 #define UUID_CHARACTERISTIC_GAME_CONFIG  "8058af4e-3603-49ca-8cb2-ac95255d2220"
 
+#define UUID_CHARACTERISTIC_DEBUG_LOG    "e745aefa-9a3a-4c0d-91e9-3938323c7a74"
+
 #define UUID_SERVICE_BATTERY             "180f"
 #define UUID_CHARACTERISTIC_BATTERY      "2a19"
 
@@ -44,7 +46,7 @@ static void onExecCommand(BLECharacteristic &characteristic, const BLEConnInfo &
 
     size_t len          = 0;
     const uint8_t *data = characteristic.getValue(&len);
-    log_d("Received command via bluetooth (%u bytes)...", len);
+    log_v("Received command via bluetooth (%u bytes)...", len);
 
     if (data != nullptr && len > sizeof(value.dst_mac_addr) && len <= sizeof(value)) {
         memcpy(&value, data, len);
@@ -59,6 +61,12 @@ static void onReadPeerList(BLECharacteristic &characteristic, const BLEConnInfo 
 
 static void onReadGameConfig(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
     characteristic.setValue((const uint8_t *)&nvm_data.game_config, sizeof(nvm_data.game_config));
+}
+
+static void onReadDebugLog(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
+    uint8_t debug_log[DEBUG_LOG_CHUNK_SIZE];
+    size_t len = read_debug_log(debug_log, sizeof(debug_log));
+    characteristic.setValue(debug_log, len);
 }
 
 static void onReadBattery(BLECharacteristic &characteristic, const BLEConnInfo &conn) {
@@ -121,6 +129,10 @@ void bluetooth_start() {
     BLECharacteristic gameConfig = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_GAME_CONFIG), BLEProperty::Read, BLEPermission::ReadOpen);
     describe(gameConfig, "Game Config", FORMAT_OPAQUE);
     gameConfig.onRead(onReadGameConfig);
+
+    BLECharacteristic debugLog = service.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_DEBUG_LOG), BLEProperty::Read, BLEPermission::ReadOpen);
+    describe(debugLog, "Debug Log", FORMAT_OPAQUE);
+    debugLog.onRead(onReadDebugLog);
 
     BLEService batteryService = server.createService(BLEUUID(UUID_SERVICE_BATTERY));
     BLECharacteristic battery = batteryService.createCharacteristic(BLEUUID(UUID_CHARACTERISTIC_BATTERY), BLEProperty::Read, BLEPermission::ReadOpen);
