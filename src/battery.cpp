@@ -383,7 +383,13 @@ void shutdown(bool allowWakeupWithBuzzer) {
         ESP_GPIO_WAKEUP_GPIO_LOW);
 
     set_state(STATE_SHUTDOWN);
-    delay(SHUTDOWN_ANIMATION_DURATION);
+    for (uint8_t i = 0; i < SHUTDOWN_REPORTS; i++) {
+        /* Random, because all buzzers might be turned off at the same time */
+        uint32_t random_delay = esp_random() % STATE_ANSWER_MAX_DELAY;
+        delay(random_delay);
+        send_state_update();
+        delay(SHUTDOWN_ANIMATION_DURATION / SHUTDOWN_REPORTS - random_delay);
+    }
     // FastLED.show() is not thread-safe, so let the LED task draw the dark frame
     FastLED.setBrightness(0);
     delay(50);

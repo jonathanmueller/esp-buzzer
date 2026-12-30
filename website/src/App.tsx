@@ -1,5 +1,6 @@
 import { Spinner } from '@nextui-org/react';
 import classNames from 'classnames';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { useState } from 'react';
 import { ExclamationTriangleFill } from 'react-bootstrap-icons';
 import { useClient } from './BuzzerClient';
@@ -7,6 +8,15 @@ import BuzzerCard from './BuzzerCard';
 import { useDebugLog } from './DebugLog';
 import DebugView from './DebugView';
 import TopBar from './TopBar';
+
+/* Behind the other cards, which move at the same time */
+const HIDDEN = { opacity: 0, scale: 0.8, zIndex: -1 };
+const APPEAR = {
+  initial: HIDDEN,
+  animate: { opacity: 1, scale: 1, transitionEnd: { zIndex: 0 } },
+  exit: HIDDEN,
+  transition: { duration: 0.25, zIndex: { duration: 0 } },
+};
 
 const isSupported = !!navigator.usb || !!navigator.bluetooth;
 
@@ -32,9 +42,17 @@ function App() {
           </div>
 
           {/* React 18 only passes unknown attributes on as strings */}
-          <main className={classNames("mx-auto container flex flex-wrap justify-center gap-5", isLost && "opacity-35")} {...isLost ? { inert: "" } : {}}>
-            {buzzers.map(buzzer => <BuzzerCard key={buzzer.mac} buzzer={buzzer} />)}
-            {status === "connected" && !buzzers.length && <Spinner size="lg" color="white" label="Buzzer einschalten" className="rounded-large bg-content1 p-8" />}
+          <main className={classNames("relative isolate mx-auto container flex flex-wrap justify-center gap-5", isLost && "opacity-35")} {...isLost ? { inert: "" } : {}}>
+            <MotionConfig reducedMotion="user">
+              <AnimatePresence mode="popLayout">
+                {buzzers.map(buzzer => <motion.div key={buzzer.mac} layout="position" {...APPEAR}>
+                  <BuzzerCard buzzer={buzzer} />
+                </motion.div>)}
+                {status === "connected" && !buzzers.length && <motion.div key="empty" {...APPEAR}>
+                  <Spinner size="lg" color="white" label="Buzzer einschalten" className="rounded-large bg-content1 p-8" />
+                </motion.div>}
+              </AnimatePresence>
+            </MotionConfig>
           </main>
         </div>
       </div>

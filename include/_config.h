@@ -88,6 +88,7 @@
 #define MAX_CURRENT                        900 // [mA] all LEDs together
 
 #define SHUTDOWN_ANIMATION_DURATION        1000
+#define SHUTDOWN_REPORTS                   5 // Sent during the animation, so that everyone forgets the buzzer even if some get lost
 #define FLASH_EFFECT_PRE_FLASH_COUNT       4
 #define FLASH_EFFECT_PRE_FLASH_DURATION    100
 #define FLASH_EFFECT_DURATION              600

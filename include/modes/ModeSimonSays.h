@@ -39,6 +39,7 @@ class ModeSimonSays : public IMode {
     void repeat_state();
     void press();
     uint16_t calc_game_crc();
+    void update_game_crc();
     uint8_t get_sequence(uint16_t segment);
 
     void participants_updated();

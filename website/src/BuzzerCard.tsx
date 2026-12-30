@@ -44,11 +44,6 @@ function BuzzerCard({ buzzer }: { buzzer: Buzzer; }) {
     const shortId = mac.slice(-5).toUpperCase();
     const problem = !compatible ? "Falsche Firmware" : silent ? "Kein Signal" : undefined;
 
-    const onShutdown = () => {
-        client.shutdown(mac);
-        setIsOpen(false);
-    };
-
     const onBuzz = () => {
         // The controller types the buzzer's key into this page. Enter or Space would press the focused button again.
         (document.activeElement as HTMLElement | null)?.blur();
@@ -96,7 +91,7 @@ function BuzzerCard({ buzzer }: { buzzer: Buzzer; }) {
         <div className="grid grid-cols-2 h-12 border-t border-divider">
             <div className="flex items-center justify-center border-r border-divider">
                 {isOpen
-                    ? <Button disableRipple variant="light" color="danger" radius="none" className="edge-button w-full h-full px-2 rounded-bl-large" startContent={<Power />} onPress={onShutdown}>Ausschalten</Button>
+                    ? <Button disableRipple variant="light" color="danger" radius="none" className="edge-button w-full h-full px-2 rounded-bl-large" startContent={<Power />} onPress={() => client.shutdown(mac)}>Ausschalten</Button>
                     : <Switch size="sm" isSelected={active} isDisabled={!playable} onValueChange={a => client.setActive(mac, a)}>Aktiv</Switch>}
             </div>
             <Button disableRipple variant="light" radius="none" className="edge-button h-full rounded-br-large" isDisabled={!compatible} onPress={() => setIsOpen(!isOpen)}>

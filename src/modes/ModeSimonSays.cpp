@@ -193,7 +193,7 @@ void ModeSimonSays::remove_unknown_peers() {
         peer_data_t *peer_data;
         esp_err_t ret = get_peer_info(this->game_participants[PEER_DATA_TABLE_ENTRIES - 1 - i], &peer_data);
         if (ret != ESP_OK) {
-            log_e("Removing unknown peer...");
+            log_d("Removing unknown peer...");
             this->remove_peer(this->game_participants[PEER_DATA_TABLE_ENTRIES - 1 - i]);
         }
     }
@@ -219,6 +219,9 @@ void ModeSimonSays::loop() {
 
     switch (this->getState<node_state_simon_says_t>()) {
         case MODE_SIMON_SAYS_STATE_IDLE:
+            this->remove_unknown_peers();
+            this->update_game_crc();
+
             if (buzzerButtonPressed) {
                 if (this->is_valid_game()) {
                     log_d("Starting new game.");
@@ -230,8 +233,6 @@ void ModeSimonSays::loop() {
                     this->show_error_until = millis() + 1000;
                 }
             }
-
-            this->remove_unknown_peers();
 
             break;
         case MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE:
@@ -350,13 +351,7 @@ void ModeSimonSays::onReceiveState(peer_data_t *previous_state, payload_node_inf
 
     if (myState == MODE_SIMON_SAYS_STATE_IDLE) {
         if (otherState == MODE_SIMON_SAYS_STATE_IDLE) { this->insert_peer(previous_state->mac_addr); }
-
-        uint16_t new_crc = this->calc_game_crc();
-        if (this->game_crc != new_crc) {
-            this->game_crc = new_crc;
-            schedule_state_update();
-            this->repeat_state();
-        }
+        this->update_game_crc();
     }
 
     if (other.game_crc == this->game_crc &&
@@ -370,6 +365,15 @@ void ModeSimonSays::onReceiveState(peer_data_t *previous_state, payload_node_inf
     log_v("RX: state=%s, seq: %d, correct: %d", MODE_NAMES[otherState], received_state->mode_specific_state.mode_simon_says.current_sequence_length, received_state->mode_specific_state.mode_simon_says.current_sequence_correct);
     log_v("MY: state=%s, seq: %d, correct: %d", MODE_NAMES[this->getState<node_state_simon_says_t>()], this->current_sequence_length, this->current_sequence_correct);
     log_v("");
+}
+
+void ModeSimonSays::update_game_crc() {
+    uint16_t new_crc = this->calc_game_crc();
+    if (this->game_crc != new_crc) {
+        this->game_crc = new_crc;
+        schedule_state_update();
+        this->repeat_state();
+    }
 }
 
 uint16_t ModeSimonSays::calc_game_crc() {

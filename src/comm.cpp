@@ -321,6 +321,14 @@ static esp_err_t remove_peer_info(const uint8_t *mac_addr) {
     return ESP_ERR_ESPNOW_NOT_FOUND;
 }
 
+static void remove_peer(const uint8_t *mac_addr) {
+    esp_err_t ret = esp_now_del_peer(mac_addr);
+    if (ret != ESP_OK) {
+        log_e("Could not remove " MACSTR ": %s", MAC2STR(mac_addr), esp_err_to_name(ret));
+    }
+    remove_peer_info(mac_addr);
+}
+
 /* Finds a peer that has just sent something, or adds it. Returns NULL if that is not possible. */
 static peer_data_t *update_peer(const uint8_t *mac_addr, uint8_t version) {
     peer_data_t *peer_data;
@@ -383,11 +391,7 @@ static void cleanup_peer_list() {
                 unsigned long timeSinceLastSeen = time - peer_data->last_seen;
                 if (timeSinceLastSeen > SECONDS_TO_REMEMBER_PEERS * 1000) {
                     log_d("Removing peer " MACSTR ", last seen %.1fs ago.", MAC2STR(peer.peer_addr), timeSinceLastSeen / 1000.0f);
-                    esp_err_t ret = esp_now_del_peer(peer.peer_addr);
-                    if (ret != ESP_OK) {
-                        log_e("Could not remove " MACSTR ": %s", MAC2STR(peer.peer_addr), esp_err_to_name(ret));
-                    }
-                    remove_peer_info(peer.peer_addr);
+                    remove_peer(peer.peer_addr);
                 } else {
                     // log_d("Peer: " MACSTR " last seen %.1fs ago, keeping.", MAC2STR(peer.peer_addr), timeSinceLastSeen / 1000.0f);
                 }
@@ -696,6 +700,14 @@ static void comm_task(void *pvParameter) {
                                     payload_node_info_t *node_info = &data->payload.node_info;
 
                                     log_v("Received node state from " MACSTR ": type=%d, color=%d, mode=%d, ss_crc=%04x, battery=%dmV (%d%%)", MAC2STR(recv_cb->mac_addr), node_info->node_type, node_info->color, node_info->current_mode, node_info->mode_specific_state.mode_simon_says.game_crc, node_info->battery_voltage, node_info->battery_percent);
+
+                                    if (node_info->current_state == STATE_SHUTDOWN) {
+                                        if (esp_now_is_peer_exist(recv_cb->mac_addr)) {
+                                            log_d(MACSTR " is turning off.", MAC2STR(recv_cb->mac_addr));
+                                            remove_peer(recv_cb->mac_addr);
+                                        }
+                                        break;
+                                    }
 
                                     boolean notSeenBefore  = !esp_now_is_peer_exist(recv_cb->mac_addr);
                                     peer_data_t *peer_data = update_peer(recv_cb->mac_addr, data->version);
