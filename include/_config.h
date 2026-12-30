@@ -52,6 +52,7 @@
 #define SIMON_SAYS_LIGHTUP_DURATION        400
 #define SIMON_SAYS_PAUSE_DURATION          200
 #define SIMON_SAYS_RESULT_DURATION         1000
+#define SIMON_SAYS_REPEAT_DELAYS           { 10, 30, 60 } // [ms] after a press or a change of the participants, in case the first broadcast gets lost
 
 // Comm
 #define VERSION_CODE                       0x16      // Increment in case of breaking struct changes in communication

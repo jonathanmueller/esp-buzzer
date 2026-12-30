@@ -24,6 +24,8 @@ class ModeSimonSays : public IMode {
     uint16_t my_seed                      = 0;
     uint8_t my_participant_index          = 0;
     uint8_t num_participants              = 0;
+    unsigned long repeat_since            = 0;
+    uint8_t sent_repeats                  = UINT8_MAX;
 
     /* is true while this buzzer should be on in the sequence */
     bool should_flash = false;
@@ -33,6 +35,9 @@ class ModeSimonSays : public IMode {
     void remove_unknown_peers();
     bool is_valid_game();
     void reset_game();
+    void enter_state(node_state_simon_says_t state, uint16_t sequence_length, uint16_t sequence_correct, uint32_t elapsed_ms = 0);
+    void repeat_state();
+    void press();
     uint16_t calc_game_crc();
     uint8_t get_sequence(uint16_t segment);
 

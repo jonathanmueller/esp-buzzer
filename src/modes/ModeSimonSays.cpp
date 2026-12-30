@@ -2,6 +2,24 @@
 #include "esp_crc.h"
 #include "esp_random.h"
 
+static const uint8_t repeat_delays[] = SIMON_SAYS_REPEAT_DELAYS;
+
+/* How far a game is. Everyone follows whoever is ahead: that way they catch up after lost packets, and late packets do not undo anything. */
+static uint32_t get_progress(node_state_simon_says_t state, uint16_t sequence_length, uint16_t sequence_correct) {
+    uint32_t progress = sequence_length << 16;
+    switch (state) {
+        case MODE_SIMON_SAYS_STATE_IDLE:
+            return 0;
+        case MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE:
+            return progress;
+        case MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER:
+            return progress + 2 * sequence_correct + 1;
+        case MODE_SIMON_SAYS_STATE_SHOWING_RESULT:
+            return sequence_correct == 0 ? UINT32_MAX /* Wrong button */ : progress + 2 * sequence_correct;
+    }
+    return 0;
+}
+
 ModeSimonSays::ModeSimonSays() : IMode(MODE_SIMON_SAYS) {}
 
 void ModeSimonSays::setup() {
@@ -25,7 +43,9 @@ void ModeSimonSays::setup() {
     }
 
     this->participants_updated();
-    this->my_seed                  = (uint16_t)(esp_random() % 0xFFFF);
+    this->my_seed = (uint16_t)(esp_random() % 0xFFFF);
+    update_my_info(); /* calc_game_crc() needs the current seed */
+
     this->show_error_until         = 0;
     this->game_crc                 = this->calc_game_crc();
     this->current_sequence_length  = 0;
@@ -105,14 +125,33 @@ void ModeSimonSays::update_mode_specific_state(mode_specific_state_t *mode_state
         .seed                     = this->my_seed,
         .game_crc                 = this->game_crc,
         .current_sequence_length  = this->current_sequence_length,
-        .current_sequence_correct = this->current_sequence_correct
+        .current_sequence_correct = this->current_sequence_correct,
+        .time_since_state_change  = millis() - this->time_when_state_started
     };
+}
 
-    switch (this->getState<node_state_simon_says_t>()) {
-        case MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE:
-            mode_state->mode_simon_says.time_since_state_change = millis() - this->time_when_state_started;
-            break;
-    }
+void ModeSimonSays::enter_state(node_state_simon_says_t state, uint16_t sequence_length, uint16_t sequence_correct, uint32_t elapsed_ms) {
+    this->time_when_state_started  = millis() - elapsed_ms;
+    this->current_sequence_length  = sequence_length;
+    this->current_sequence_correct = sequence_correct;
+    this->should_flash             = false; /* Before the LED task shows the new state */
+    this->setState(state);
+}
+
+/* Sends the state a few more times, in case it gets lost */
+void ModeSimonSays::repeat_state() {
+    this->repeat_since = millis();
+    this->sent_repeats = 0;
+}
+
+void ModeSimonSays::press() {
+    bool is_correct_press = this->get_sequence(this->current_sequence_correct) == this->my_participant_index;
+    log_d("Press %d of %d is %s.", this->current_sequence_correct + 1, this->current_sequence_length, is_correct_press ? "correct" : "wrong");
+
+    this->enter_state(MODE_SIMON_SAYS_STATE_SHOWING_RESULT, this->current_sequence_length, is_correct_press ? this->current_sequence_correct + 1 : 0);
+    this->should_flash = true; /* So that the state SHOWING_RESULT will flash the current buzzer */
+    send_state_update();
+    this->repeat_state();
 }
 
 uint8_t ModeSimonSays::get_sequence(uint16_t segment) {
@@ -130,6 +169,7 @@ void ModeSimonSays::reset_game() {
     this->time_when_state_started = millis();
     this->setup();
     send_state_update();
+    this->repeat_state();
 }
 
 void ModeSimonSays::remove_unknown_peers() {
@@ -159,17 +199,20 @@ void ModeSimonSays::loop() {
         }
     }
 
+    if (this->sent_repeats < sizeof(repeat_delays) && millis() - this->repeat_since >= repeat_delays[this->sent_repeats]) {
+        this->sent_repeats++;
+        send_state_update();
+    }
+
     switch (this->getState<node_state_simon_says_t>()) {
         case MODE_SIMON_SAYS_STATE_IDLE:
             if (buzzerButtonPressed) {
                 if (this->is_valid_game()) {
                     log_d("Starting new game.");
 
-                    this->setState(MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE);
-                    this->time_when_state_started  = millis();
-                    this->current_sequence_length  = 1;
-                    this->current_sequence_correct = 0;
+                    this->enter_state(MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE, 1, 0);
                     send_state_update();
+                    this->repeat_state();
                 } else {
                     this->show_error_until = millis() + 1000;
                 }
@@ -180,7 +223,8 @@ void ModeSimonSays::loop() {
             break;
         case MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE:
             {
-                if (!this->is_valid_game()) {
+                if (this->calc_game_crc() != this->game_crc) {
+                    /* A participant has restarted or is gone */
                     this->reset_game();
                     this->show_error_until = millis() + 1000;
                     break;
@@ -197,9 +241,8 @@ void ModeSimonSays::loop() {
                     unsigned long time_in_segment = time_since_state_change - (segment * (SIMON_SAYS_LIGHTUP_DURATION + SIMON_SAYS_PAUSE_DURATION));
 
                     if (segment >= this->current_sequence_length) {
-                        this->setState(MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER);
-                        this->time_when_state_started = millis();
-                        send_state_update();
+                        this->enter_state(MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER, this->current_sequence_length, 0);
+                        schedule_state_update();
                     } else {
                         if (time_in_segment <= SIMON_SAYS_LIGHTUP_DURATION && this->get_sequence(segment) == this->my_participant_index) {
                             this->should_flash = true;
@@ -208,17 +251,7 @@ void ModeSimonSays::loop() {
                         }
 
                         if (buzzerButtonPressed && segment == this->current_sequence_length - 1) {
-                            log_e("fast press after showing sequence.");
-
-                            bool is_correct_press = this->get_sequence(0) == this->my_participant_index;
-                            if (is_correct_press) {
-                                this->current_sequence_correct = 1;
-                            } else {
-                                this->current_sequence_correct = 0;
-                            }
-                            this->setState(MODE_SIMON_SAYS_STATE_SHOWING_RESULT);
-                            this->time_when_state_started = millis();
-                            send_state_update();
+                            this->press();
                             break;
                         }
 
@@ -230,7 +263,8 @@ void ModeSimonSays::loop() {
             }
             break;
         case MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER:
-            if (!this->is_valid_game()) {
+            if (this->calc_game_crc() != this->game_crc) {
+                /* A participant has restarted or is gone */
                 this->reset_game();
                 this->show_error_until = millis() + 1000;
                 break;
@@ -238,16 +272,7 @@ void ModeSimonSays::loop() {
 
             this->should_flash = false;
             if (buzzerButtonPressed) {
-                this->should_flash    = true; /* So that the state SHOWING_RESULT will flash the current buzzer */
-                bool is_correct_press = this->get_sequence(this->current_sequence_correct) == this->my_participant_index;
-                if (is_correct_press) {
-                    this->current_sequence_correct++;
-                } else {
-                    this->current_sequence_correct = 0;
-                }
-                this->setState(MODE_SIMON_SAYS_STATE_SHOWING_RESULT);
-                this->time_when_state_started = millis();
-                send_state_update();
+                this->press();
             }
             break;
         case MODE_SIMON_SAYS_STATE_SHOWING_RESULT:
@@ -256,35 +281,22 @@ void ModeSimonSays::loop() {
 
                 bool correct_press_and_sequence_not_done = this->current_sequence_correct > 0 && this->current_sequence_correct < this->current_sequence_length;
 
-                if (time_since_state_change > 50 && buzzerButtonPressed && correct_press_and_sequence_not_done) {
-                    /* Allow pressing the next button while showing result (after 200ms) */
-                    this->should_flash    = true; /* So that the state SHOWING_RESULT will flash the current buzzer */
-                    bool is_correct_press = this->get_sequence(this->current_sequence_correct) == this->my_participant_index;
-                    if (is_correct_press) {
-                        this->current_sequence_correct++;
-                    } else {
-                        this->current_sequence_correct = 0;
-                    }
-                    this->setState(MODE_SIMON_SAYS_STATE_SHOWING_RESULT);
-                    this->time_when_state_started = millis();
-                    send_state_update();
+                if (buzzerButtonPressed && correct_press_and_sequence_not_done) {
+                    /* Allow pressing the next button while showing result */
+                    this->press();
                     break;
                 }
 
                 if (time_since_state_change > SIMON_SAYS_LIGHTUP_DURATION + SIMON_SAYS_PAUSE_DURATION) {
                     if (correct_press_and_sequence_not_done) {
                         /* This button was correct, but we are not done with the sequence. Wait for next button */
-                        this->setState(MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER);
-                        this->time_when_state_started = millis();
-                        send_state_update();
+                        this->enter_state(MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER, this->current_sequence_length, this->current_sequence_correct);
+                        schedule_state_update();
                     } else {
                         if (this->current_sequence_correct > 0) {
                             /* This button was correct, and we are done with the sequence. Next round */
-                            this->current_sequence_length++;
-                            this->current_sequence_correct = 0;
-                            this->setState(MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE);
-                            this->time_when_state_started = millis();
-                            send_state_update();
+                            this->enter_state(MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE, this->current_sequence_length + 1, 0);
+                            schedule_state_update();
                         } else {
                             if (time_since_state_change > SIMON_SAYS_LIGHTUP_DURATION + SIMON_SAYS_PAUSE_DURATION + SIMON_SAYS_RESULT_DURATION) {
 
@@ -315,88 +327,34 @@ void ModeSimonSays::onReceiveState(peer_data_t *previous_state, payload_node_inf
         return;
     }
 
-    auto otherPreviousState = previous_state->node_info.current_mode_state.node_state_simon_says;
-    auto otherState         = received_state->current_mode_state.node_state_simon_says;
+    const auto &other = received_state->mode_specific_state.mode_simon_says;
+    auto otherState   = received_state->current_mode_state.node_state_simon_says;
+    auto myState      = this->getState<node_state_simon_says_t>();
 
-    switch (this->getState<node_state_simon_says_t>()) {
-        case MODE_SIMON_SAYS_STATE_IDLE:
-            if (otherState == MODE_SIMON_SAYS_STATE_IDLE) {
-                this->insert_peer(previous_state->mac_addr);
-            } else if (otherState == MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE) {
-                log_d("Other peer started the game");
+    previous_state->node_info = *received_state; /* calc_game_crc() needs the current seed */
 
-                /* Another peer started the game, we start as well */
-                this->setState(MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE);
-                this->current_sequence_length = received_state->mode_specific_state.mode_simon_says.current_sequence_length;
-                this->time_when_state_started = millis() - received_state->mode_specific_state.mode_simon_says.time_since_state_change;
-                schedule_state_update();
-            }
-        case MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER:
-        case MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE:
-            if (otherState == MODE_SIMON_SAYS_STATE_SHOWING_RESULT) {
-                /* Another button was pressed. Go into show result */
-                log_d("Other buzzer pressed. Take their state");
-                this->setState(MODE_SIMON_SAYS_STATE_SHOWING_RESULT);
-                this->current_sequence_length  = received_state->mode_specific_state.mode_simon_says.current_sequence_length;
-                this->current_sequence_correct = received_state->mode_specific_state.mode_simon_says.current_sequence_correct;
-                this->time_when_state_started  = millis() - received_state->mode_specific_state.mode_simon_says.time_since_state_change;
-                schedule_state_update();
-            }
-            break;
-        case MODE_SIMON_SAYS_STATE_SHOWING_RESULT:
-            switch (otherState) {
-                case MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER:
-                    // log_d("Another buzzer went back to waiting");
-                    // /* Another buzzer went back to the next waiting for player state. We also go there and update the correctness counter */
-                    // this->setState(MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER);
-                    // this->current_sequence_length  = received_state->mode_specific_state.mode_simon_says.current_sequence_length;
-                    // this->current_sequence_correct = received_state->mode_specific_state.mode_simon_says.current_sequence_correct;
-                    // this->time_when_state_started  = millis() - received_state->mode_specific_state.mode_simon_says.time_since_state_change;
-                    // schedule_state_update();
-                    break;
-                case MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE:
-                    /* Another is back into playback mode, we follow only if sequence length increased */
-                    if (received_state->mode_specific_state.mode_simon_says.current_sequence_length > this->current_sequence_length) {
-                        this->setState(MODE_SIMON_SAYS_STATE_PLAYING_SEQUENCE);
-                        this->current_sequence_length  = received_state->mode_specific_state.mode_simon_says.current_sequence_length;
-                        this->current_sequence_correct = received_state->mode_specific_state.mode_simon_says.current_sequence_correct;
-                        this->time_when_state_started  = millis() - received_state->mode_specific_state.mode_simon_says.time_since_state_change;
-                        schedule_state_update();
-                    }
-                    break;
-                case MODE_SIMON_SAYS_STATE_SHOWING_RESULT:
-                    /* Another buzzer went back to the next waiting for player state. We also go there and update the correctness counter */
-                    this->setState(MODE_SIMON_SAYS_STATE_SHOWING_RESULT);
-                    bool some_value_has_changed = false;
-                    if (this->current_sequence_length != received_state->mode_specific_state.mode_simon_says.current_sequence_length) {
-                        some_value_has_changed        = true;
-                        this->current_sequence_length = received_state->mode_specific_state.mode_simon_says.current_sequence_length;
-                    }
-                    if (this->current_sequence_correct != received_state->mode_specific_state.mode_simon_says.current_sequence_correct) {
-                        some_value_has_changed         = true;
-                        this->current_sequence_correct = received_state->mode_specific_state.mode_simon_says.current_sequence_correct;
-                    }
-                    if (some_value_has_changed) {
-                        log_d("Other buzzer pressed. Take their state");
-                        this->should_flash            = false; /* We were not pressed, so we want to disable our light */
-                        this->time_when_state_started = millis() - received_state->mode_specific_state.mode_simon_says.time_since_state_change;
-                        schedule_state_update();
-                    }
-                    break;
-            }
+    if (myState == MODE_SIMON_SAYS_STATE_IDLE) {
+        if (otherState == MODE_SIMON_SAYS_STATE_IDLE) { this->insert_peer(previous_state->mac_addr); }
 
-            break;
+        uint16_t new_crc = this->calc_game_crc();
+        if (this->game_crc != new_crc) {
+            this->game_crc = new_crc;
+            schedule_state_update();
+            this->repeat_state();
+        }
+    }
+
+    if (other.game_crc == this->game_crc &&
+        get_progress(otherState, other.current_sequence_length, other.current_sequence_correct) >
+            get_progress(myState, this->current_sequence_length, this->current_sequence_correct)) {
+        log_d("Following other buzzer: state %d, %d of %d correct.", otherState, other.current_sequence_correct, other.current_sequence_length);
+        this->enter_state(otherState, other.current_sequence_length, other.current_sequence_correct, other.time_since_state_change);
+        schedule_state_update();
     }
 
     log_v("RX: state=%s, seq: %d, correct: %d", MODE_NAMES[otherState], received_state->mode_specific_state.mode_simon_says.current_sequence_length, received_state->mode_specific_state.mode_simon_says.current_sequence_correct);
     log_v("MY: state=%s, seq: %d, correct: %d", MODE_NAMES[this->getState<node_state_simon_says_t>()], this->current_sequence_length, this->current_sequence_correct);
     log_v("");
-
-    uint16_t new_crc = this->calc_game_crc();
-    if (this->game_crc != new_crc) {
-        this->game_crc = new_crc;
-        schedule_state_update();
-    }
 }
 
 uint16_t ModeSimonSays::calc_game_crc() {
