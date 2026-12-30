@@ -25,6 +25,8 @@ volatile uint16_t led_current = 0;
 #define LED_MODEL_VOLTAGE 5
 #define LED_MAX_POWER     (LED_MODEL_VOLTAGE * MAX_CURRENT) // [mW]
 
+static volatile bool stop_led_task       = false;
+static volatile bool is_led_task_stopped = false;
 void led_task(void *param);
 
 void led_show() {
@@ -40,6 +42,7 @@ void led_setup() {
     gpio_hold_dis((gpio_num_t)LED_ENABLE_PIN);
 
     pinMode(LED_PIN, OUTPUT);
+    gpio_hold_dis((gpio_num_t)LED_PIN);
     pinMode(LED_ENABLE_PIN, OUTPUT);
 
     // Connect MOSFET to power
@@ -58,6 +61,21 @@ void led_setup() {
     fill_solid(leds, NUM_LEDS, 0);
 
     xTaskCreate(&led_task, "led_loop", 4096, NULL, TASK_PRIO_LED, NULL);
+}
+
+/* The data line has to be quiet before the power is cut, otherwise some LEDs light up randomly */
+void led_shutdown() {
+    stop_led_task = true;
+    while (!is_led_task_stopped) { delay(1); }
+
+    digitalWrite(LED_PIN, LOW);
+    pinMode(LED_PIN, OUTPUT);
+    digitalWrite(LED_ENABLE_PIN, HIGH); // Disable MOSFET
+
+    /* Keep both pins like this in deep sleep */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_hold_en((gpio_num_t)LED_PIN));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_hold_en((gpio_num_t)LED_ENABLE_PIN));
+    gpio_deep_sleep_hold_en();
 }
 
 void fadeTo(CRGB &rgb, const CRGB &other, uint8_t delta) {
@@ -115,7 +133,7 @@ const char *get_color_name() {
 void led_task(void *param) {
 
     unsigned long time;
-    while (true) {
+    while (!stop_led_task) {
         time = millis();
 
         baseColor = get_effective_color(buzzer_color, buzzer_color_rgb.raw);
@@ -169,5 +187,9 @@ void led_task(void *param) {
         }
     }
 
+    fill_solid(leds, NUM_LEDS, 0);
+    led_show();
+    FastLED.wait();
+    is_led_task_stopped = true;
     vTaskDelete(NULL);
 }

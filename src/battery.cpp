@@ -389,16 +389,7 @@ void shutdown(bool allowWakeupWithBuzzer) {
         send_state_update();
         delay(SHUTDOWN_ANIMATION_DURATION / SHUTDOWN_REPORTS - random_delay);
     }
-    // FastLED.show() is not thread-safe, so let the LED task draw the dark frame
-    FastLED.setBrightness(0);
-    delay(50);
-
-    // Disable MOSFET
-    digitalWrite(LED_ENABLE_PIN, HIGH);
-    gpio_deep_sleep_hold_en();
-    if (ESP_OK != gpio_hold_en((gpio_num_t)LED_ENABLE_PIN)) {
-        log_e("Could not enable deep sleep hold mode for LED enable pin");
-    }
+    led_shutdown();
     delay(200);
 
     while ((allowWakeupWithBuzzer && digitalRead(BUZZER_BUTTON_PIN) == LOW) || digitalRead(BACK_BUTTON_PIN) == LOW) {

@@ -30,6 +30,7 @@ void led_setup();
 
 // Shows leds[] and updates led_current
 void led_show();
+void led_shutdown();
 
 CRGB get_effective_color(color_t color, uint8_t rgb[3]);
 const char *get_color_name();
