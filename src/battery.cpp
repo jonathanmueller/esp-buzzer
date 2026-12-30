@@ -87,7 +87,7 @@ static float read_voltage() {
 /* Charging raises the voltage, so the result is too high then. See charge_offset. */
 static float get_open_voltage(float voltage, float current) { return voltage + (current + BAT_BASE_CURRENT) * resistance / 1000.0f; }
 
-/* There is no pin to detect a charger, but connecting one suddenly raises the voltage */
+/* There is no pin to detect a charger, but connecting one suddenly raises the voltage. This misses a charger that is already connected at startup. */
 static bool charging       = false;
 static float charge_offset = 0; // [mV] size of that step
 
@@ -157,7 +157,7 @@ static void save_measurements() {
 
 /* Learn the resistance from the load changes that the animations cause anyway */
 static void learn_resistance(float voltage, float current) {
-    if (has_external_power || charging) {
+    if (has_external_power || charging || HWCDC::isPlugged()) {
         learn             = {};
         learn_variation   = 0;
         learn_covariation = 0;
@@ -185,10 +185,7 @@ static void learn_resistance(float voltage, float current) {
     float measured    = -learn_covariation / learn_variation * 1000;
     learn_variation   = 0;
     learn_covariation = 0;
-    if (measured < BAT_RESISTANCE_MIN || measured > BAT_RESISTANCE_MAX) {
-        log_d("Battery: ignoring implausible resistance %.0f mOhm", measured);
-        return;
-    }
+    if (measured < BAT_RESISTANCE_MIN || measured > BAT_RESISTANCE_MAX) { return; }
 
     measurements.data[measurements.next] = measured;
     measurements.next                    = (measurements.next + 1) % BAT_LEARN_MEASUREMENTS;
@@ -370,7 +367,9 @@ void battery_loop() {
     }
 
     EVERY_N_SECONDS(60) {
-        log_d("Battery: %.0f mV measured, %.0f mV open circuit, %d mA LEDs%s (%.1f%%)", measured_voltage, open_voltage, led_current, charging ? ", charging" : "", battery_percent * 100);
+        if (!has_external_power) {
+            log_d("Battery: %.0f mV measured, %.0f mV open circuit, %d mA LEDs%s (%.1f%%)", measured_voltage, open_voltage, led_current, charging ? ", charging" : "", battery_percent * 100);
+        }
     }
 }
 
