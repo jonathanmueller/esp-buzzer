@@ -552,7 +552,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
             return true;
         case COMMAND_SET_INACTIVE:
             if (is_broadcast) { modeDefault->forgetBuzzes(); }
-            modeDefault->setActive(true);
+            modeDefault->setActive(false);
             answer_with_state(is_broadcast);
             return true;
         case COMMAND_SET_ACTIVE:
@@ -561,7 +561,7 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
             } else {
                 modeDefault->ignoreCurrentBuzzes();
             }
-            modeDefault->setActive(false);
+            modeDefault->setActive(true);
             answer_with_state(is_broadcast);
             return true;
         case COMMAND_RESET:

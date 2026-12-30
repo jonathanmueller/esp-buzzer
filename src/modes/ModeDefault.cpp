@@ -222,7 +222,7 @@ void ModeDefault::update_mode_specific_state(mode_specific_state_t *mode_state) 
 }
 
 void ModeDefault::setActive(bool active) {
-    if (active) {
+    if (!active) {
         this->setState(MODE_DEFAULT_STATE_DISABLED);
         this->buzzer_disabled_until = -1UL;
     } else {

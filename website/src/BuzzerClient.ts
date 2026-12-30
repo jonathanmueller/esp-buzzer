@@ -307,7 +307,7 @@ export class BuzzerClient {
         const compatible = isCompatible(peer);
         const playable = compatible && node_info.current_mode === node_mode_t.MODE_DEFAULT;
         const goal = this.goals.get(mac);
-        const isDisabled = node_info.current_mode_state === node_state_default_t.MODE_DEFAULT_STATE_DISABLED;
+        const isDisabled = playable && node_info.current_mode_state === node_state_default_t.MODE_DEFAULT_STATE_DISABLED;
 
         let active = !isDisabled;
         if (goal && !goal.done) active = goal.active;
