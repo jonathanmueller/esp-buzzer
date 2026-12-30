@@ -70,37 +70,6 @@ static void usbEventCallback(void *arg, esp_event_base_t event_base, int32_t eve
     }
 }
 
-enum { CDC_LINE_IDLE,
-       CDC_LINE_1,
-       CDC_LINE_2,
-       CDC_LINE_3 };
-static void usbCdcLineStateEvent(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
-    arduino_usb_cdc_event_data_t *data = (arduino_usb_cdc_event_data_t *)event_data;
-
-    static uint8_t lineState = CDC_LINE_IDLE;
-
-    bool dtr = data->line_state.dtr;
-    bool rts = data->line_state.rts;
-
-    if (lineState == CDC_LINE_IDLE && dtr && rts) {
-        lineState++;
-    } else if (lineState == CDC_LINE_1 && dtr && !rts) {
-        // log_i("Rebooting...");
-        // esp_restart();
-        // usb_cdc.enableReboot();
-    } else {
-        lineState = CDC_LINE_IDLE;
-    }
-    // log_d("line state event: dtr=%d, rts=%d, line state=%d", dtr, rts, lineState);
-}
-
-static void usbCdcLineCodingEvent(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
-    arduino_usb_cdc_event_data_t *data = (arduino_usb_cdc_event_data_t *)event_data;
-    if (data->line_coding.bit_rate == 1200) {
-        log_d("1200bps touch. rebooting.");
-    }
-}
-
 static void vendorDataCallback(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
     arduino_usb_vendor_event_data_t *data = (arduino_usb_vendor_event_data_t *)event_data;
     log_d("WebUSB RX %d bytes", data->data.len);
@@ -331,22 +300,10 @@ bool vendorRequestCallback(uint8_t rhport, uint8_t requestStage, arduino_usb_con
     return result;
 }
 
-void usb_setup_task(void *arg) {
-    // delay(4000);
-
-    esp_reset_reason_t reason = esp_reset_reason();
-    if (reason == ESP_RST_PANIC) {
-        // log_e("Delaying USB initialization...");
-        // delay(5000);
-        // vTaskDelete(NULL);
-        // return;
-    }
-
+void usb_setup() {
     log_i("Setting up USB...");
 
     usb_cdc.enableReboot(true);
-    usb_cdc.onEvent(ARDUINO_USB_CDC_LINE_STATE_EVENT, usbCdcLineStateEvent);
-    // usb_cdc.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, usbCdcLineCodingEvent);
 
     Vendor.onEvent(ARDUINO_USB_VENDOR_DATA_EVENT, vendorDataCallback);
     Vendor.onRequest(vendorRequestCallback);
@@ -357,21 +314,6 @@ void usb_setup_task(void *arg) {
     Vendor.begin();
     USB.begin();
     Keyboard.begin();
-
-    // usb_cdc.setDebugOutput(true);
-
-    // while (true) {
-    //     usb_cdc.print(".");
-    //     Vendor.print(",");
-    //     delay(1000);
-    // }
-
-    // vTaskDelete(NULL);
-}
-
-void usb_setup() {
-    usb_setup_task(NULL);
-    // xTaskCreate(usb_setup_task, "usb_setup", 4096, NULL, configMAX_PRIORITIES - 1, NULL);
 }
 
 #endif

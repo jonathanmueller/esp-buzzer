@@ -101,4 +101,6 @@ void loop() {
         log_d("Boot seems successful.");
         boot_attempts = 0;
     }
+
+    delay(1); /* Otherwise the CPU never rests */
 }

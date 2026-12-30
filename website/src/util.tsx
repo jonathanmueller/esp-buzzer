@@ -147,8 +147,8 @@ export enum led_effect_t {
 };
 
 export const game_config_t = new Struct('game_config_t')
-    .UInt16LE('buzzer_active_time')                 // [ms] Duration the buzzer is kept active (0: singular event, 65535: never reset)
-    .UInt16LE('deactivation_time_after_buzzing')    // [ms] Duration the buzzer is deactivated after buzzer_active_time has passed (0: can press again immediately, 65535: keep disabled forever)
+    .UInt16LE('buzzer_active_time')                 // [ms] Duration the buzzer is kept active (0: singular event)
+    .UInt16LE('deactivation_time_after_buzzing')    // [ms] Duration the buzzer is deactivated after buzzer_active_time has passed (0: can press again immediately)
     .UInt8('buzz_effect', typed<led_effect_t>())    // The effect to play when pressing the buzzer
     .Boolean8('can_buzz_while_other_is_active')     // Whether or not we can buzz while another buzzer is active
     .Boolean8('must_release_before_pressing')       // Whether or not we have to release the buzzer before pressing to register
@@ -162,33 +162,6 @@ export const arr_peer_data_t = new Struct('arr_peer_data_t')
     .compile();
 export type arr_peer_data_t = ExtractType<typeof arr_peer_data_t>;
 
-export const USB_CODES = {
-    classes: {
-        0x00: "Use class information in the Interface Descriptors",
-        0x01: "Audio",
-        0x02: "Communications and Communications Device Class (CDC) Control",
-        0x03: "Human Interface Device (HID)",
-        0x05: "Physical",
-        0x06: "Image",
-        0x07: "Printer",
-        0x08: "Mass Storage (MSD)",
-        0x09: "8Hub",
-        0x0A: "CDC-Data",
-        0x0B: "Smart Card",
-        0x0D: "Content Security",
-        0x0E: "Video",
-        0x0F: "Personal Healthcare",
-        0x10: "Audio/Video Devices",
-        0x11: "Billboard Device Class",
-        0xDC: "Diagnostic Device",
-        // 0x0E:	"Wireless Controller",
-        0xEF: "Miscellaneous",
-        0xFE: "Application Specific",
-        0xFF: "Vendor Specific"
-    }
-};
-
-export const INTERFACE_CLASS_CDC = 0x0A; // CDC-Data
 export const INTERFACE_CLASS_VENDOR = 0xFF; // Vendor
 
 /* Colors a buzzer can report by index (color_t), 255 means RGB */
