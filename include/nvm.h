@@ -10,7 +10,6 @@ typedef struct {
     char MAGIC_BYTE;
     color_t color;
     uint8_t rgb[3];
-    node_mode_t mode;
     game_config_t game_config;
     key_config_t key_config;
 } nvm_data_t;

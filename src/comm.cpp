@@ -208,7 +208,7 @@ void update_my_info() {
         .rgb                = { buzzer_color_rgb.r, buzzer_color_rgb.g, buzzer_color_rgb.b },
         .key_config         = nvm_data.key_config,
         .current_state      = current_state,
-        .current_mode       = nvm_data.mode,
+        .current_mode       = get_current_mode_id(),
         .current_mode_state = get_current_mode()->getState(),
         .game_config_crc    = nvm_data.game_config.crc,
     };
@@ -512,10 +512,15 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                 if (crc != game_config->crc) {
                     log_e("Received invalid game config (%lu), (CRC mismatch %2x vs %2x). Ignoring", (const uint8_t *)&game_config->crc - (const uint8_t *)game_config, crc, game_config->crc);
                     return false;
+                } else if (game_config->mode >= NUM_MODES) {
+                    log_e("Received invalid mode %d", game_config->mode);
+                    return false;
                 } else {
                     log_d("Received game config update.");
                     if (memcmp(&nvm_data.game_config, game_config, sizeof(game_config_t)) != 0) {
-                        nvm_data.game_config = *game_config;
+                        node_mode_t previous_mode = get_current_mode_id();
+                        nvm_data.game_config      = *game_config;
+                        if (get_current_mode_id() != previous_mode) { mode_setup(); }
                         nvm_save();
                         allow_sending_game_config();
                     }
@@ -531,20 +536,6 @@ boolean executeCommand(uint8_t mac_addr[6], payload_command_t *command, uint32_t
                 nvm_data.key_config = *key_config;
                 nvm_save();
                 answer_with_state(is_broadcast);
-                return true;
-            }
-            break;
-        case COMMAND_SET_MODE:
-            {
-                node_mode_t mode = command->args.mode;
-                if (has_external_power) {
-                    /* The controller is not a player */
-                    log_d("Ignoring mode command.");
-                } else if (mode < node_mode_t::NUM_MODES) {
-                    set_mode(mode);
-                } else {
-                    log_e("Received invalid mode %d", mode);
-                }
                 return true;
             }
             break;

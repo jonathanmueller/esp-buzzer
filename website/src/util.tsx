@@ -47,7 +47,6 @@ export enum command_t {
     COMMAND_SET_ACTIVE = 0x32,
     COMMAND_RESET = 0x40,
     COMMAND_SHUTDOWN = 0x50,
-    COMMAND_SET_MODE = 0x60,
     COMMAND_SHOW_DEBUG_LOG = 0x70,
 };
 
@@ -147,6 +146,7 @@ export enum led_effect_t {
 };
 
 export const game_config_t = new Struct('game_config_t')
+    .UInt8('mode', typed<node_mode_t>())            // The mode all buzzers are in
     .UInt16LE('buzzer_active_time')                 // [ms] Duration the buzzer is kept active (0: singular event)
     .UInt16LE('deactivation_time_after_buzzing')    // [ms] Duration the buzzer is deactivated after buzzer_active_time has passed (0: can press again immediately)
     .UInt8('buzz_effect', typed<led_effect_t>())    // The effect to play when pressing the buzzer

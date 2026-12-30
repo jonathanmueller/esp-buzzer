@@ -156,7 +156,6 @@ enum command_t : uint8_t {
     COMMAND_REJECT_BUZZ       = 0x33, /* Sent by the controller if another buzzer was first */
     COMMAND_RESET             = 0x40,
     COMMAND_SHUTDOWN          = 0x50,
-    COMMAND_SET_MODE          = 0x60,
     COMMAND_SHOW_DEBUG_LOG    = 0x70, /* The website repeats it as long as it shows the log */
 };
 
@@ -169,7 +168,6 @@ typedef struct {
         } __attribute__((packed)) set_color;
         game_config_t game_config;
         key_config_t key_config;
-        node_mode_t mode;
         struct {
             uint32_t remaining_ms; /* How long the winner stays lit */
         } __attribute__((packed)) reject_buzz;

@@ -17,6 +17,8 @@ ModeDefault::ModeDefault() : IMode(MODE_DEFAULT) {
 }
 
 void ModeDefault::setup() {
+    IMode::setup();
+
     this->buzzer_active_until   = 0;
     this->buzzer_disabled_until = 0;
 }

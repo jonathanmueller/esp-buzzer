@@ -30,7 +30,6 @@ export type Buzzer = {
     mac: string,
     color: string,
     key: { modifiers: number, scan_code: number; },
-    mode: node_mode_t,
     /** Can be activated and deactivated: matching firmware and in default mode */
     playable: boolean,
     active: boolean,
@@ -45,6 +44,7 @@ export type Buzzer = {
 };
 
 export type GameConfig = {
+    mode: node_mode_t,
     buzzer_active_time: number,
     deactivation_time_after_buzzing: number,
     buzz_effect: led_effect_t,
@@ -68,20 +68,21 @@ const hex = (bytes: Iterable<number>, separator = "") => Array.from(bytes, x => 
 const parseMac = (mac: string) => Uint8Array.from(mac.split(":"), x => parseInt(x, 16));
 
 function readGameConfig(config: game_config_t): GameConfig {
-    const { buzzer_active_time, deactivation_time_after_buzzing, buzz_effect, can_buzz_while_other_is_active, must_release_before_pressing } = config;
-    return { buzzer_active_time, deactivation_time_after_buzzing, buzz_effect, can_buzz_while_other_is_active, must_release_before_pressing };
+    const { mode, buzzer_active_time, deactivation_time_after_buzzing, buzz_effect, can_buzz_while_other_is_active, must_release_before_pressing } = config;
+    return { mode, buzzer_active_time, deactivation_time_after_buzzing, buzz_effect, can_buzz_while_other_is_active, must_release_before_pressing };
 }
 
 /* Written by hand because typed-struct encodes true as 255, which is no valid C++ bool */
 function writeGameConfig(config: GameConfig): Uint8Array {
     const bytes = new Uint8Array(game_config_t.baseSize);
     const view = new DataView(bytes.buffer);
-    view.setUint16(0, config.buzzer_active_time, true);
-    view.setUint16(2, config.deactivation_time_after_buzzing, true);
-    view.setUint8(4, config.buzz_effect);
-    view.setUint8(5, config.can_buzz_while_other_is_active ? 1 : 0);
-    view.setUint8(6, config.must_release_before_pressing ? 1 : 0);
-    view.setUint16(7, crc16ccitt(bytes.subarray(0, 7), 0xFFFF) ^ 0xFFFF, true);
+    view.setUint8(0, config.mode);
+    view.setUint16(1, config.buzzer_active_time, true);
+    view.setUint16(3, config.deactivation_time_after_buzzing, true);
+    view.setUint8(5, config.buzz_effect);
+    view.setUint8(6, config.can_buzz_while_other_is_active ? 1 : 0);
+    view.setUint8(7, config.must_release_before_pressing ? 1 : 0);
+    view.setUint16(8, crc16ccitt(bytes.subarray(0, 8), 0xFFFF) ^ 0xFFFF, true);
     return bytes;
 }
 
@@ -317,7 +318,6 @@ export class BuzzerClient {
             mac,
             color: node_info.color === 255 ? `#${hex(node_info.rgb)}` : LED_COLORS[node_info.color] ?? "#888888",
             key: { modifiers: node_info.key_config.modifiers, scan_code: node_info.key_config.scan_code },
-            mode: node_info.current_mode,
             playable,
             active,
             blocked: playable && (isDisabled || !active),
@@ -388,10 +388,6 @@ export class BuzzerClient {
 
     setKey(mac: string, key: Pick<key_config_t, "modifiers" | "scan_code">) {
         return this.attempt(() => this.send(mac, command_t.COMMAND_SET_KEY_CONFIG, [key.modifiers, key.scan_code]));
-    }
-
-    setMode(mac: string, mode: node_mode_t) {
-        return this.attempt(() => this.send(mac, command_t.COMMAND_SET_MODE, [mode]));
     }
 
     buzz(mac: string) {

@@ -1,5 +1,6 @@
 #include "modes/IMode.h"
 #include "nvm.h"
+#include "battery.h"
 
 static IMode *modes[node_mode_t::NUM_MODES] = { 0 };
 IMode *get_mode(node_mode_t modeIdx) {
@@ -10,22 +11,13 @@ IMode *get_mode(node_mode_t modeIdx) {
     return mode;
 }
 
-IMode *get_current_mode() {
-    return get_mode(nvm_data.mode);
+/* The controller only passes the mode on to the buzzers. It is not a player, so it always stays in default mode. */
+node_mode_t get_current_mode_id() {
+    return has_external_power ? MODE_DEFAULT : nvm_data.game_config.mode;
 }
 
-void set_mode(node_mode_t mode, boolean force) {
-    if ((force || nvm_data.mode != mode) && mode < node_mode_t::NUM_MODES) {
-        log_d("Changing mode to %d.", mode);
-
-        nvm_data.mode     = mode;
-        last_state_change = millis();
-
-        get_current_mode()->setup();
-        nvm_save();
-
-        send_state_update();
-    }
+IMode *get_current_mode() {
+    return get_mode(get_current_mode_id());
 }
 
 /* class IMode */

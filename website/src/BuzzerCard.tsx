@@ -5,14 +5,7 @@ import { Power, Reception0, Reception1, Reception2, Reception3, Reception4 } fro
 import { Buzzer, client } from "./BuzzerClient";
 import ColorPicker from "./ColorPicker";
 import KeyPicker from "./KeyPicker";
-import Tabs from "./Tabs";
 import { keyLabel } from "./keys";
-import { node_mode_t } from "./util";
-
-const MODES = [
-    { value: node_mode_t.MODE_DEFAULT, label: "Standard" },
-    { value: node_mode_t.MODE_SIMON_SAYS, label: "Simon Says" },
-];
 
 function SignalIcon({ rssi }: { rssi: number; }) {
     if (rssi === 0) return <Reception0 />;
@@ -71,10 +64,6 @@ function BuzzerCard({ buzzer }: { buzzer: Buzzer; }) {
                 <div className="flex flex-col gap-2">
                     <span className="text-default-500">Taste</span>
                     <KeyPicker buzzer={buzzer} />
-                </div>
-                <div className="flex flex-col gap-2">
-                    <span className="text-default-500">Modus</span>
-                    <Tabs label="Modus" options={MODES} value={buzzer.mode} isDisabled={!compatible} onChange={mode => client.setMode(mac, mode)} />
                 </div>
             </div>
             : <div className="grow grid place-items-center">
