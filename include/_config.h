@@ -49,8 +49,9 @@
 
 // Simon Says
 #define SIMON_SAYS_INITIAL_DELAY           1000
-#define SIMON_SAYS_LIGHTUP_DURATION        400
-#define SIMON_SAYS_PAUSE_DURATION          200
+#define SIMON_SAYS_SPEEDS                  { { 14, 200, 200 }, { 6, 300, 200 }, { 0, 400, 200 } } // From this sequence length on: [ms] lit, [ms] pause
+#define SIMON_SAYS_LIGHTUP_DURATION        400 // [ms] after a press
+#define SIMON_SAYS_PAUSE_DURATION          200 // [ms] after a press
 #define SIMON_SAYS_RESULT_DURATION         1000
 #define SIMON_SAYS_REPEAT_DELAYS           { 10, 30, 60 } // [ms] after a press or a change of the participants, in case the first broadcast gets lost
 

@@ -4,6 +4,19 @@
 
 static const uint8_t repeat_delays[] = SIMON_SAYS_REPEAT_DELAYS;
 
+typedef struct {
+    uint16_t min_sequence_length;
+    uint16_t lightup_duration;
+    uint16_t pause_duration;
+} speed_t;
+static const speed_t speeds[] = SIMON_SAYS_SPEEDS;
+
+static const speed_t &get_speed(uint16_t sequence_length) {
+    const speed_t *speed = speeds;
+    while (sequence_length < speed->min_sequence_length) { speed++; }
+    return *speed;
+}
+
 /* How far a game is. Everyone follows whoever is ahead: that way they catch up after lost packets, and late packets do not undo anything. */
 static uint32_t get_progress(node_state_simon_says_t state, uint16_t sequence_length, uint16_t sequence_correct) {
     uint32_t progress = sequence_length << 16;
@@ -237,14 +250,16 @@ void ModeSimonSays::loop() {
                 } else {
                     time_since_state_change -= SIMON_SAYS_INITIAL_DELAY;
 
-                    uint16_t segment              = time_since_state_change / (SIMON_SAYS_LIGHTUP_DURATION + SIMON_SAYS_PAUSE_DURATION);
-                    unsigned long time_in_segment = time_since_state_change - (segment * (SIMON_SAYS_LIGHTUP_DURATION + SIMON_SAYS_PAUSE_DURATION));
+                    const speed_t &speed          = get_speed(this->current_sequence_length);
+                    uint16_t segment_duration     = speed.lightup_duration + speed.pause_duration;
+                    uint16_t segment              = time_since_state_change / segment_duration;
+                    unsigned long time_in_segment = time_since_state_change % segment_duration;
 
                     if (segment >= this->current_sequence_length) {
                         this->enter_state(MODE_SIMON_SAYS_STATE_WAITING_FOR_PLAYER, this->current_sequence_length, 0);
                         schedule_state_update();
                     } else {
-                        if (time_in_segment <= SIMON_SAYS_LIGHTUP_DURATION && this->get_sequence(segment) == this->my_participant_index) {
+                        if (time_in_segment <= speed.lightup_duration && this->get_sequence(segment) == this->my_participant_index) {
                             this->should_flash = true;
                         } else {
                             this->should_flash = false;
